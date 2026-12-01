@@ -1,8 +1,6 @@
 (() => {
   'use strict';
 
-  const width = 1080;
-  const height = 1350;
   const ink = '#263842';
   const dim = '#4b6069';
   const numbers = ['一','二','三','四','五','六','七','八','九','十','十一','十二'];
@@ -154,51 +152,98 @@
     return result.shortened;
   }
 
+  function outputSize(state, maxEdge = 1440) {
+    const options = { portrait:[3,4], landscape:[4,3], square:[1,1] };
+    const [w,h] = options[state.ratio] || state.freeSize || options.portrait;
+    const scale = maxEdge / Math.max(w,h);
+    const even = value => Math.max(2, Math.round(value / 2) * 2);
+    return { width:even(w * scale), height:even(h * scale) };
+  }
+
+  function fitPanel(rect, kind, position) {
+    const base = { w:950, h:kind === 'month' ? 635 : 664 };
+    const scale = Math.min(rect.w / base.w, rect.h / base.h);
+    const w = base.w * scale;
+    const h = base.h * scale;
+    return { x:rect.x + (rect.w-w)*position.x, y:rect.y + (rect.h-h)*position.y,
+      w,h,scale, base, travelX:rect.w-w, travelY:rect.h-h };
+  }
+
+  function geometry(state, raw = false) {
+    const width = 1080;
+    const output = outputSize(state);
+    const height = width * output.height / output.width;
+    const all = { x:0, y:0, w:width, h:height };
+    if (raw) return { width,height,photo:all };
+    const hasContent = state.kind !== 'image';
+    if (state.style === 'background') {
+      const gap = Math.min(62, height * .075);
+      const panel = hasContent ? fitPanel({
+        x:gap,y:gap,w:width-gap*2,h:height-gap*2
+      },state.kind,state.panelPosition || {x:.5,y:1}) : null;
+      if (panel) {
+        const scale = Math.min(panel.scale, width * .82 / panel.base.w, height * .73 / panel.base.h);
+        panel.w = panel.base.w * scale;
+        panel.h = panel.base.h * scale;
+        panel.scale = scale;
+        panel.travelX = width-gap*2-panel.w;
+        panel.travelY = height-gap*2-panel.h;
+        const position=state.panelPosition || {x:.5,y:1};
+        panel.x = gap + panel.travelX * position.x;
+        panel.y = gap + panel.travelY * position.y;
+      }
+      return { width,height,photo:all,panel };
+    }
+    const polaroid = state.style === 'polaroid';
+    const margin = Math.min(polaroid ? 74 : 52, height*.08);
+    const frame = Math.min(polaroid ? 31 : 23, height*.055);
+    const paper = {x:margin,y:margin,w:width-margin*2,h:height-margin*2};
+    const inset = {x:paper.x+frame,y:paper.y+frame,w:paper.w-frame*2,h:paper.h-frame*2};
+    if (!hasContent) {
+      return { width,height,paper,photo:{...inset,h:inset.h-(polaroid ? Math.min(78,height*.1) : 0)} };
+    }
+    const beside = width > height * 1.06;
+    const gap = frame * .8;
+    const photo = beside ? {...inset,w:inset.w*.43} : {...inset,h:inset.h*(polaroid ? .48 : .44)};
+    const panelArea = beside
+      ? {x:photo.x+photo.w+gap,y:inset.y,w:inset.w-photo.w-gap,h:inset.h}
+      : {x:inset.x,y:photo.y+photo.h+gap,w:inset.w,h:inset.h-photo.h-gap};
+    const panel = fitPanel(panelArea,state.kind,{x:.5,y:.5});
+    return { width,height,paper,photo,panel };
+  }
+
   function paint(canvas, state, media, raw = false) {
+    const {width,height,paper,photo,panel} = geometry(state,raw);
     const ctx = canvas.getContext('2d');
     ctx.save();
     ctx.scale(canvas.width / width, canvas.height / height);
     ctx.fillStyle = state.background;
-    ctx.fillRect(0, 0, width, height);
-    if (raw || state.style === 'background') cover(ctx, media, state.crop, 0, 0, width, height);
-    if (raw) {
-      ctx.restore();
-      return false;
-    }
-    const hasContent = state.kind !== 'image';
-    if (state.style !== 'background') {
+    ctx.fillRect(0,0,width,height);
+    if (paper) {
       const polaroid = state.style === 'polaroid';
-      const margin = polaroid ? 74 : 52;
-      const w = width - 2 * margin;
-      const photoHeight = hasContent ? (polaroid ? 590 : 515) : (polaroid ? 1090 : 1165);
-      const paperTop = polaroid ? 77 : 55;
       ctx.fillStyle = polaroid ? '#fffaf1' : '#f7efe1';
-      rounded(ctx, margin, paperTop, w, height - 2 * paperTop, polaroid ? 8 : 23);
+      rounded(ctx,paper.x,paper.y,paper.w,paper.h,polaroid ? 8 : 23);
       ctx.fill();
-      const frame = polaroid ? 32 : 22;
       ctx.fillStyle = state.background;
-      ctx.fillRect(margin + frame, paperTop + frame, w - 2 * frame, photoHeight);
-      cover(ctx, media, state.crop, margin + frame, paperTop + frame, w - 2 * frame, photoHeight);
+      ctx.fillRect(photo.x,photo.y,photo.w,photo.h);
     }
-    if (!hasContent) {
-      ctx.restore();
-      return false;
+    cover(ctx,media,state.crop,photo.x,photo.y,photo.w,photo.h);
+    let shortened = false;
+    if (panel) {
+      ctx.translate(panel.x,panel.y);
+      ctx.scale(panel.scale,panel.scale);
+      const box = { x:0,y:0,w:panel.base.w,h:panel.base.h };
+      ctx.globalAlpha = state.alpha;
+      ctx.fillStyle = state.panel;
+      rounded(ctx,0,0,box.w,box.h,paper ? 13 : 40);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      if (state.kind === 'diary') shortened = diaryLayout(ctx,state,box);
+      else monthLayout(ctx,state,box);
     }
-    const framed = state.style !== 'background';
-    const x = framed ? 112 : 65;
-    const w = width - 2 * x;
-    const h = state.kind === 'month' ? (framed ? 543 : 635) : (framed ? 534 : 664);
-    const y = framed ? (state.style === 'polaroid' ? 694 : 661) : { top: 95, center: (height - h) / 2, bottom: height - h - 95 }[state.position];
-    ctx.globalAlpha = state.alpha;
-    ctx.fillStyle = state.panel;
-    rounded(ctx, x, y, w, h, framed ? 13 : 40);
-    ctx.fill();
-    ctx.globalAlpha = 1;
-    const box = { x, y, w, h };
-    const shortened = state.kind === 'diary' ? diaryLayout(ctx, state, box) : (monthLayout(ctx, state, box), false);
     ctx.restore();
     return shortened;
   }
 
-  window.WanshiliShareCanvas = { paint, width, height };
+  window.WanshiliShareCanvas = { paint, geometry, outputSize };
 })();
