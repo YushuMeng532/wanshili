@@ -20,8 +20,8 @@
 
   function cover(ctx, media, crop, x, y, w, h) {
     if (!media) return;
-    const sw = media.videoWidth || media.naturalWidth;
-    const sh = media.videoHeight || media.naturalHeight;
+    const sw = media.videoWidth || media.naturalWidth || media.width;
+    const sh = media.videoHeight || media.naturalHeight || media.height;
     if (!(sw && sh) || (media.videoWidth && media.readyState < 2)) return;
     const scale = Math.max(w / sw, h / sh) * crop.zoom;
     const dw = sw * scale;

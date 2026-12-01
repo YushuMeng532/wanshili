@@ -271,13 +271,15 @@
       status.classList.toggle('share-error', isError);
     }
 
+    function releaseVideo(video) {
+      video.pause();
+      video.removeAttribute('src');
+      video.load();
+    }
+
     function release(media) {
       if (!media) return;
-      if (media.video) {
-        media.video.pause();
-        media.video.removeAttribute('src');
-        media.video.load();
-      }
+      if (media.video) releaseVideo(media.video);
       media.urls.forEach(url => URL.revokeObjectURL(url));
     }
 
@@ -358,14 +360,31 @@
       }
     }
 
-    async function loadVideo(file,url) {
-      if (file.size > 150*1024*1024) throw Error('请选择小于 150 MB 的视频。');
+    function createVideo() {
       const video = document.createElement('video');
       video.muted = true;
       video.playsInline = true;
       video.setAttribute('playsinline','');
       video.setAttribute('webkit-playsinline','');
       video.preload = 'auto';
+      return video;
+    }
+
+    async function openDataVideo(file) {
+      if (file.size > 12*1024*1024) throw Error('视频过大，无法重新载入此片段。');
+      const type = file.type.startsWith('video/') ? file.type :
+        /\.mov$/i.test(file.name || '') ? 'video/quicktime' : 'video/mp4';
+      const data = await motion.dataUrl(new Blob([file],{type}));
+      const video = createVideo();
+      try {
+        await mediaReady(video,'loadeddata',() => { video.src = data; });
+        return video;
+      } catch (error) { releaseVideo(video); throw error; }
+    }
+
+    async function loadVideo(file,url) {
+      if (file.size > 150*1024*1024) throw Error('请选择小于 150 MB 的视频。');
+      const video = createVideo();
       try {
         try {
           await mediaReady(video,'loadeddata',() => { video.src = url(file); });
@@ -380,9 +399,7 @@
         if (!Number.isFinite(video.duration) || video.duration < .35) throw Error('请选择至少 0.35 秒的视频。');
         return video;
       } catch (error) {
-        video.pause();
-        video.removeAttribute('src');
-        video.load();
+        releaseVideo(video);
         throw error;
       }
     }
@@ -425,6 +442,7 @@
         if (!media.video && !image) throw videoError || photoError || Error('暂时无法读取素材。');
 
         if (media.video) {
+          media.videoFile = videoFile;
           media.from = 0;
           media.to = Math.min(media.video.duration,maxClip);
           media.coverTime = 0;
@@ -857,7 +875,7 @@
     }
 
     async function exportDynamic() {
-      const { video,from,to,coverTime } = state.media;
+      const {video,videoFile,from,to,coverTime} = state.media;
       const surface = canvas();
       const size = painter.outputSize(state,isMiniTool() ? 720 : 960);
       surface.width = size.width;
@@ -866,9 +884,10 @@
       try {
         await loadActiveFont();
         result = await motion.encode({
-          video,from,to,surface,seek,mp4Only:isMiniTool(),
+          video,sourceFile:videoFile,from,to,coverTime,surface,seek,
+          openDataVideo,releaseVideo,mp4Only:isMiniTool(),
           bitrate:isMiniTool() ? 1800000 : 3000000,
-          paint:() => painter.paint(surface,state,video)
+          paint:(target,frameSource) => painter.paint(target,state,frameSource)
         });
       } finally {
         video.pause();
@@ -878,8 +897,13 @@
       const stamp = Date.now();
       const suffix = state.type === 'live' ? '实况' : '视频';
       const movie = new File([result.blob],'万事历-'+suffix+'-'+stamp+'.'+result.format,{type:'video/'+result.format});
-      const image = await drawCover(isMiniTool() ? 720 : 960);
-      const cover = new File([await blobOf(image,'image/jpeg')],'万事历-封面-'+stamp+'.jpg',{type:'image/jpeg'});
+      let coverBlob;
+      if (state.media.cover) {
+        try { coverBlob = await blobOf(await drawCover(isMiniTool() ? 720 : 960),'image/jpeg'); }
+        catch (error) { if (error.name !== 'SecurityError') throw error; }
+      }
+      const cover = new File([coverBlob || await blobOf(result.cover,'image/jpeg')],
+        '万事历-封面-'+stamp+'.jpg',{type:'image/jpeg'});
       output = {video:movie,cover,live:state.type === 'live',url:URL.createObjectURL(movie)};
       showOutput();
       message('成品已生成，可播放后保存或分享。');
