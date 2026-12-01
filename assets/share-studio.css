@@ -56,6 +56,8 @@
 .share-style-sample::after{width:44%;height:2px;left:28%;bottom:9px;background:#79918b;box-shadow:0 4px 0 #a4b5ad}
 .share-style-sample.full::before{inset:0}
 .share-style-sample.full::after{bottom:8px;background:#fbfaf7;box-shadow:0 4px 0 #fbfaf7}
+.share-style-sample.postcard::before{inset:0 0 47%}
+.share-style-sample.postcard::after{bottom:13px}
 .share-style-sample.polaroid::before{inset:10px 16px 19px;box-shadow:0 0 0 5px #fffdf6}
 .share-controls>.share-row{margin-bottom:8px}
 .share-controls>fieldset:not(:first-child){margin-top:12px}

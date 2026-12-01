@@ -194,17 +194,28 @@
       }
       return { width,height,photo:all,panel };
     }
-    const polaroid = state.style === 'polaroid';
-    const margin = Math.min(polaroid ? 74 : 52, height*.08);
-    const frame = Math.min(polaroid ? 31 : 23, height*.055);
+    const beside = width > height * 1.06;
+    if (state.style === 'postcard') {
+      if (!hasContent) return {width,height,photo:all};
+      const photo = beside ? {...all,w:width*.47} : {...all,h:height*.47};
+      const tile = beside
+        ? {x:photo.w,y:0,w:width-photo.w,h:height}
+        : {x:0,y:photo.h,w:width,h:height-photo.h};
+      const padding = Math.min(tile.w,tile.h)*.048;
+      const panel = fitPanel({
+        x:tile.x+padding,y:tile.y+padding,w:tile.w-padding*2,h:tile.h-padding*2
+      },state.kind,{x:.5,y:.5});
+      return {width,height,photo,panel,tile};
+    }
+    const margin = Math.min(74,height*.08);
+    const frame = Math.min(31,height*.055);
     const paper = {x:margin,y:margin,w:width-margin*2,h:height-margin*2};
     const inset = {x:paper.x+frame,y:paper.y+frame,w:paper.w-frame*2,h:paper.h-frame*2};
     if (!hasContent) {
-      return { width,height,paper,photo:{...inset,h:inset.h-(polaroid ? Math.min(78,height*.1) : 0)} };
+      return { width,height,paper,photo:{...inset,h:inset.h-Math.min(78,height*.1)} };
     }
-    const beside = width > height * 1.06;
     const gap = frame * .8;
-    const photo = beside ? {...inset,w:inset.w*.43} : {...inset,h:inset.h*(polaroid ? .48 : .44)};
+    const photo = beside ? {...inset,w:inset.w*.43} : {...inset,h:inset.h*.48};
     const panelArea = beside
       ? {x:photo.x+photo.w+gap,y:inset.y,w:inset.w-photo.w-gap,h:inset.h}
       : {x:inset.x,y:photo.y+photo.h+gap,w:inset.w,h:inset.h-photo.h-gap};
@@ -213,31 +224,38 @@
   }
 
   function paint(canvas, state, media, raw = false) {
-    const {width,height,paper,photo,panel} = geometry(state,raw);
+    const {width,height,paper,photo,panel,tile} = geometry(state,raw);
     const ctx = canvas.getContext('2d');
     ctx.save();
     ctx.scale(canvas.width / width, canvas.height / height);
     ctx.fillStyle = state.background;
     ctx.fillRect(0,0,width,height);
     if (paper) {
-      const polaroid = state.style === 'polaroid';
-      ctx.fillStyle = polaroid ? '#fffaf1' : '#f7efe1';
-      rounded(ctx,paper.x,paper.y,paper.w,paper.h,polaroid ? 8 : 23);
+      ctx.fillStyle = '#fffaf1';
+      rounded(ctx,paper.x,paper.y,paper.w,paper.h,8);
       ctx.fill();
       ctx.fillStyle = state.background;
       ctx.fillRect(photo.x,photo.y,photo.w,photo.h);
     }
     cover(ctx,media,state.crop,photo.x,photo.y,photo.w,photo.h);
+    if (tile) {
+      ctx.globalAlpha = state.alpha;
+      ctx.fillStyle = state.panel;
+      ctx.fillRect(tile.x,tile.y,tile.w,tile.h);
+      ctx.globalAlpha = 1;
+    }
     let shortened = false;
     if (panel) {
       ctx.translate(panel.x,panel.y);
       ctx.scale(panel.scale,panel.scale);
       const box = { x:0,y:0,w:panel.base.w,h:panel.base.h };
-      ctx.globalAlpha = state.alpha;
-      ctx.fillStyle = state.panel;
-      rounded(ctx,0,0,box.w,box.h,paper ? 13 : 40);
-      ctx.fill();
-      ctx.globalAlpha = 1;
+      if (!tile) {
+        ctx.globalAlpha = state.alpha;
+        ctx.fillStyle = state.panel;
+        rounded(ctx,0,0,box.w,box.h,paper ? 13 : 40);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+      }
       if (state.kind === 'diary') shortened = diaryLayout(ctx,state,box);
       else monthLayout(ctx,state,box);
     }

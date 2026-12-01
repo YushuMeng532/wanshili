@@ -545,7 +545,7 @@
     function styleControls() {
       return '<div class="share-styles">' + [
         ['background','背景图','全幅素材','full'],
-        ['postcard','明信片','上图下文','postcard'],
+        ['postcard','明信片','素材与内容拼接','postcard'],
         ['polaroid','拍立得','照片白边','polaroid']
       ].map(([value, label, detail, sample]) =>
         choice('<span class="share-style-sample ' + sample + '" aria-hidden="true"></span><b>' + label +
