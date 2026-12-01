@@ -33,8 +33,9 @@
     ctx.restore();
   }
 
-  function font(ctx, state, size) {
-    ctx.font = size + 'px "Share-' + state.font + '",' + fallback;
+  function font(ctx, state, size, role) {
+    const key = state.calendarFonts?.[role] || state.font;
+    ctx.font = size + 'px "Share-' + key + '",' + fallback;
   }
 
   function narrow(ctx, text, available) {
@@ -212,7 +213,7 @@
 
     ctx.fillStyle = shade;
     if (!media || paper) {
-      ctx.globalAlpha = media ? state.alpha : 1;
+      ctx.globalAlpha = state.alpha;
       ctx.fillRect(0,0,width,height);
       ctx.globalAlpha = 1;
     } else {
@@ -233,13 +234,13 @@
     ctx.textBaseline = 'middle';
     ctx.shadowColor = 'rgba(15,24,34,.65)';
     ctx.shadowBlur = pale ? 6 : 0;
-    font(ctx,state,Math.min(style === 'boundary' ? 61 : 80,height*.09));
+    font(ctx,state,Math.min(style === 'boundary' ? 61 : 80,height*.09),'title');
     ctx.fillText(title,width/2,height*.13,width*.86);
 
     if (!year) {
       const names = english ? weekdays.slice() : Array.from('一二三四五六日');
       if (sundayFirst) names.unshift(names.pop());
-      font(ctx,state,Math.min(29,stepW*.21));
+      font(ctx,state,Math.min(29,stepW*.21),'weekday');
       for (let i=0;i<7;i++) {
         ctx.fillText(names[i],verticalWeekdays ? x-width*.037 : x+i*stepW+(stepW-gap)/2,
           verticalWeekdays ? y+(6-i+.5)*stepH : y-Math.min(33,stepH*.35));
@@ -262,7 +263,7 @@
         const centered = year || style === 'grid' && !content;
         const labelY = style === 'grid' && !content ? tile.y+tile.h/2 : tile.y+size*.94;
         ctx.textAlign = centered ? 'center' : 'left';
-        font(ctx,state,size);
+        font(ctx,state,size,year ? 'month' : 'date');
         ctx.fillText(label,tile.x+(centered ? tile.w/2 : size*.42),labelY,tile.w-size*.84);
         if (!year && state.circles && tile.day.marked) {
           ctx.strokeStyle = pale ? '#f4c6a7' : '#a65f55';
@@ -278,7 +279,7 @@
           if (detail) {
             ctx.fillStyle = color;
             ctx.textAlign = 'center';
-            font(ctx,state,Math.min(18,tile.w*.18));
+            font(ctx,state,Math.min(18,tile.w*.18),detail.category === 'solar-term' ? 'term' : 'holiday');
             ctx.fillText(detail.shortName,tile.x+tile.w/2,tile.y+tile.h*.79,tile.w*.86);
           }
         }
@@ -289,7 +290,8 @@
           const top = tile.y+size*1.68;
           const limit = Math.max(1,Math.floor((tile.y+tile.h-top)/step));
           ctx.textAlign = 'center';
-          font(ctx,state,textSize);
+          if (content.font) font(ctx,{font:content.font},textSize);
+          else font(ctx,state,textSize,'entry');
           const wrapped = lines(ctx,content.text,tile.w*.86,limit).rows;
           const center = top+(tile.y+tile.h-top-wrapped.length*step)/2;
           wrapped.forEach((line,index)=>ctx.fillText(line,tile.x+tile.w/2,center+(index+.5)*step,tile.w*.86));
@@ -314,15 +316,12 @@
     }
   }
 
-  function geometry(state, raw = false) {
+  function composition(state, raw) {
     const width = 1080;
     const output = outputSize(state);
     const height = width * output.height / output.width;
     const all = { x:0, y:0, w:width, h:height };
     if (raw) return { width,height,photo:all };
-    if (state.kind === 'month') {
-      return {width,height,photo:all,calendar:calendarTiles(state,width,height)};
-    }
     const hasContent = state.kind !== 'image';
     if (state.style === 'background') {
       const gap = Math.min(62, height * .075);
@@ -368,11 +367,18 @@
       ? {x:photo.x+photo.w+gap,y:inset.y,w:inset.w-photo.w-gap,h:inset.h}
       : {x:inset.x,y:photo.y+photo.h+gap,w:inset.w,h:inset.h-photo.h-gap};
     const panel = fitPanel(panelArea,state.kind,{x:.5,y:.5});
-    return { width,height,paper,photo,panel };
+    return { width,height,paper,photo,panel,panelArea };
+  }
+
+  function geometry(state,raw = false) {
+    const layout = composition(state,raw);
+    if (raw || state.kind !== 'month') return layout;
+    const calendarArea = layout.tile || layout.panelArea || {x:0,y:0,w:layout.width,h:layout.height};
+    return {...layout,calendarArea,calendar:calendarTiles(state,calendarArea.w,calendarArea.h)};
   }
 
   function paint(canvas, state, media, raw = false) {
-    const {width,height,paper,photo,panel,tile,calendar} = geometry(state,raw);
+    const {width,height,paper,photo,panel,tile,calendar,calendarArea} = geometry(state,raw);
     const ctx = canvas.getContext('2d');
     ctx.save();
     ctx.scale(canvas.width / width, canvas.height / height);
@@ -387,7 +393,11 @@
     }
     cover(ctx,media,state.crop,photo.x,photo.y,photo.w,photo.h);
     if (calendar) {
-      paintTiles(ctx,state,calendar,width,height,media);
+      ctx.translate(calendarArea.x,calendarArea.y);
+      ctx.beginPath();
+      ctx.rect(0,0,calendarArea.w,calendarArea.h);
+      ctx.clip();
+      paintTiles(ctx,state,calendar,calendarArea.w,calendarArea.h,state.style === 'background' ? media : null);
       ctx.restore();
       return false;
     }

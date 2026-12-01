@@ -27,6 +27,10 @@
     button(label, action, 'data-value="' + value + '" aria-pressed="' + selected + '"' + (disabled ? ' disabled' : ''));
   const escapeText = value => String(value).replace(/[&<>]/g, character => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[character]));
   const calendarStyles = [['paper','纸质'],['frame','方框'],['boundary','无界'],['grid','网格']];
+  const calendarFontTargets = [
+    ['all','全局默认'],['title','标题'],['weekday','星期'],['date','日期'],
+    ['month','月份'],['holiday','节日'],['term','节气'],['entry','格子文字']
+  ];
   const imageTypes = 'image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp';
   const mediaBridge = () => window.xhs && window.xhs.miniTool;
   const isMiniTool = () => Boolean(window.WanshiliMiniToolEdition || mediaBridge());
@@ -380,16 +384,28 @@
 
     function tileAt(event) {
       const location = point(event);
-      const {calendar} = painter.geometry(state);
-      return calendar?.tiles.find(tile=>tile.day && location.x >= tile.x && location.x <= tile.x+tile.w &&
-        location.y >= tile.y && location.y <= tile.y+tile.h);
+      const {calendar,calendarArea} = painter.geometry(state);
+      if (!calendar) return null;
+      const x = location.x-calendarArea.x, y = location.y-calendarArea.y;
+      return calendar.tiles.find(tile=>tile.day && x >= tile.x && x <= tile.x+tile.w &&
+        y >= tile.y && y <= tile.y+tile.h);
     }
 
     function openCell(number) {
       const key = cellKey(number);
       state.tileSelection = number;
-      state.cell = {number,key,text:state.calendarEntries[key]?.text || ''};
+      const entry = state.calendarEntries[key];
+      state.cell = {number,key,text:entry?.text || '',font:entry?.font || ''};
       render('[data-share-cell-title]');
+      previewCellFont(state.cell.font);
+    }
+
+    function previewCellFont(key) {
+      const input = dialog.querySelector('[data-share-cell-text]');
+      if (!input) return;
+      const font = key || state.calendarFonts.entry || state.font;
+      input.style.fontFamily = '"Share-' + font + '", sans-serif';
+      fontStyles(font).catch(()=>{});
     }
 
     function cellEditor() {
@@ -401,7 +417,11 @@
         '<input data-share-cell-file type="file" accept="' + imageTypes + '" hidden>' +
         button(state.calendarEntries[cell.key]?.image ? '更换图片' : '上传图片','cell-image') +
         '<label class="share-cell-text">文字<textarea data-share-cell-text maxlength="48" rows="3" placeholder="写一句话">' +
-        escapeText(cell.text) + '</textarea></label><p role="status" data-share-cell-error></p><footer>' +
+        escapeText(cell.text) + '</textarea></label><label class="share-cell-font">文字字体<select data-share-cell-font>' +
+        '<option value="">跟随格子文字字体</option>' + Object.entries(fonts).map(([language,entries]) =>
+          '<optgroup label="' + (language === 'zh' ? '中文字体' : '英文字体') + '">' +
+          entries.map(([key,label])=>'<option value="' + key + '"' + (key === cell.font ? ' selected' : '') + '>' + label + '</option>').join('') +
+          '</optgroup>').join('') + '</select></label><p role="status" data-share-cell-error></p><footer>' +
         (state.calendarEntries[cell.key] ? button('清空格子','cell-clear') : '') +
         button('保存文字','cell-save','class="primary"') + '</footer></section></div>';
     }
@@ -466,24 +486,38 @@
     }
 
     function fontControls() {
-      return '<fieldset><legend>字体</legend><div class="share-font-list">' +
+      const calendar = hasCalendarTiles();
+      const target = state.calendarFontTarget;
+      const specific = calendar && target !== 'all';
+      const picked = specific ? state.calendarFonts[target] : state.font;
+      const supported = calendar && state.calendarView === 'year' ?
+        calendarFontTargets.filter(([key])=>['all','title','month','entry'].includes(key)) :
+        calendarFontTargets.filter(([key])=>key !== 'month');
+      return '<fieldset><legend>字体</legend>' +
+        (calendar ? '<label class="share-font-target">文字范围<select data-share-font-target>' +
+          supported.map(([key,label])=>'<option value="' + key + '"' + (key === target ? ' selected' : '') + '>' + label + '</option>').join('') +
+          '</select></label>' : '') +
+        '<div class="share-font-list">' +
+        (specific ? choice('跟随全局字体','font','default',!picked) : '') +
         fonts[state.language].map(([key,name,note]) => choice('<span class="share-font-sample" style="font-family:Share-' + key +
           ',sans-serif">' + (state.language === 'zh' ? '十二月的小日历' : 'December 07') +
-          '</span><span>' + name + '<small>' + note + '</small></span>','font',key,state.font === key)).join('') +
+          '</span><span>' + name + '<small>' + note + '</small></span>','font',key,picked === key)).join('') +
         '</div></fieldset>';
     }
 
     function calendarAdjustments() {
       const paper = state.calendarStyles[state.calendarView] === 'paper';
+      const overlay = !paper && state.style === 'background' && mediaEl();
       return '<div class="share-controls"><div class="share-row">' +
         button(paper ? '纸张颜色' : '背景颜色','color','data-value="' + (paper ? 'panel' : 'calendarBackdrop') + '"') +
         button('文字颜色','color','data-value="calendarInk"') + '</div>' +
-        (mediaEl() ? slider(paper ? 'alpha' : 'calendarDim',paper ? '纸张透明度' : '底板透明度',
-          paper ? state.alpha : state.calendarDim,0,1,.01) : '') + fontControls() + '</div>';
+        slider(overlay ? 'calendarDim' : 'alpha',paper ? '纸张透明度' : '底板透明度',
+          overlay ? state.calendarDim : state.alpha,0,1,.01) + fontControls() + '</div>';
     }
 
     function calendarControls() {
       if (state.tab === 'adjust') return calendarAdjustments();
+      if (state.tab === 'style') return styleControls();
       if (state.tab === 'content') {
         return '<div class="share-choices" aria-label="日历语言">' +
           choice('中文','language','zh',state.language === 'zh') + choice('English','language','en',state.language === 'en') + '</div>' +
@@ -513,7 +547,7 @@
     function editView(options) {
       const restriction = options.issue ? '<p id="share-save-restriction" class="share-save-restriction">' + options.issue + '</p>' : '';
       if (hasCalendarTiles()) {
-        const tabs = [['content','内容'],['calendar','日历风格'],['adjust','调整']];
+        const tabs = [['content','内容'],['style','样式'],['calendar','日历风格'],['adjust','调整']];
         const current = state.tab;
         return '<div class="share-edit-grid share-unbounded"><div class="share-period" aria-label="日历视图">' +
           choice('月历','calendar-view','month',state.calendarView === 'month') +
@@ -572,30 +606,50 @@
       if (focus) dialog.querySelector(focus)?.focus();
     }
 
-    function fontText() {
+    function fontSamples() {
+      const samples = new Map();
+      const collect = (key,text) => {
+        if (text) samples.set(key,(samples.get(key) || '')+text);
+      };
       if (state.kind === 'diary') {
         const diary = state.diary;
-        return diary.date + diary.lunar + diary.text.slice(0, 600) + diary.references.map(item => item.title).join('');
+        collect(state.font,diary.date+diary.lunar+diary.text.slice(0,600)+diary.references.map(item=>item.title).join(''));
+        return samples;
       }
-      return '0123456789年月日一二三四五六七八九十 January February March April May June July August September October November December Mon Tue Wed Thu Fri Sat Sun' +
-        state.month.cells.filter(Boolean).flatMap(cell => cell.labels.map(label => label.shortName)).join('') +
-        Object.values(state.calendarEntries).map(cell=>cell.text || '').join('');
+      const dateText = '0123456789年月日一二三四五六七八九十 January February March April May June July August September October November December';
+      const forRole = role => state.calendarFonts[role] || state.font;
+      collect(forRole('title'),dateText);
+      if (state.calendarView === 'year') collect(forRole('month'),dateText);
+      else {
+        collect(forRole('date'),'0123456789');
+        collect(forRole('weekday'),'一二三四五六日 Mon Tue Wed Thu Fri Sat Sun');
+        for (const cell of state.month.cells) {
+          for (const label of cell?.labels || []) {
+            collect(forRole(label.category === 'solar-term' ? 'term' : 'holiday'),label.shortName);
+          }
+        }
+      }
+      const prefix = state.calendarView === 'year' ? 'y' : 'm';
+      for (const [key,cell] of Object.entries(state.calendarEntries)) {
+        if (key.startsWith(prefix)) collect(cell.font || forRole('entry'),cell.text);
+      }
+      return samples;
     }
 
     async function loadActiveFont() {
       if (!state || state.kind === 'image') return;
       const owner = state;
-      const key = state.font;
       try {
-        await fontStyles(key);
-        if (document.fonts?.load) {
-          const sample = fontText();
-          await document.fonts.load('32px "Share-' + key + '"', sample);
-        }
-      } catch (error) {
-        if (state === owner && state.font === key) message(error.message || '部分文字将使用系统字体。', true);
+        const failures = await Promise.all([...fontSamples()].map(async ([key,sample])=>{
+          try {
+            await fontStyles(key);
+            if (document.fonts?.load) await document.fonts.load('32px "Share-' + key + '"',sample);
+            return false;
+          } catch { return true; }
+        }));
+        if (state === owner && failures.some(Boolean)) message('部分文字将使用系统字体。',true);
       } finally {
-        if (state === owner && state.font === key) draw();
+        if (state === owner) draw();
       }
     }
 
@@ -770,6 +824,15 @@
     });
     dialog.addEventListener('change', event => {
       const input = event.target;
+      if (input.matches('[data-share-font-target]') && state) {
+        state.calendarFontTarget = input.value;
+        render('[data-share-font-target]');
+        return;
+      }
+      if (input.matches('[data-share-cell-font]') && state?.cell) {
+        state.cell.font = input.value;
+        previewCellFont(input.value);
+      }
       if (input.matches('[data-share-file],[data-share-cell-file]')) {
         const file = input.files[0];
         const cell = input.matches('[data-share-cell-file]') ? state?.cell : null;
@@ -845,7 +908,7 @@
             dialog.querySelector('[data-share-cell-error]').textContent = '请输入文字，或使用清空格子。';
             return;
           }
-          state.calendarEntries[state.cell.key] = {text};
+          state.calendarEntries[state.cell.key] = {text,font:state.cell.font};
         } else if (action === 'cell-clear') delete state.calendarEntries[state.cell.key];
         else if (action !== 'cell-cancel') return;
         state.cell = null;
@@ -855,6 +918,7 @@
       if (action === 'replace') { dialog.querySelector('[data-share-file]').click(); return; }
       if (action === 'calendar-view') {
         state.calendarView = value;
+        state.calendarFontTarget = 'all';
         state.tileSelection = 1;
         if (!state.calendarFontChanged) state.font = defaultCalendarFont();
         render('[data-share-action="calendar-view"][data-value="' + value + '"]');
@@ -902,10 +966,19 @@
         if (hasCalendarTiles()) state.tab = 'calendar';
       }
       if (action === 'back') { state.step = 1; state.layer = 'media'; }
-      if (['style','tab','ratio','layer','font','language'].includes(action)) state[action] = value;
+      if (['style','tab','ratio','layer','language'].includes(action)) state[action] = value;
       if (action === 'style' && value !== 'background') state.layer = 'media';
       if (action === 'position') state.panelPosition = {x:state.panelPosition.x,y:{top:0,center:.5,bottom:1}[value]};
-      if (action === 'font' && hasCalendarTiles()) state.calendarFontChanged = true;
+      if (action === 'font') {
+        const target = state.calendarFontTarget;
+        if (hasCalendarTiles() && target !== 'all') {
+          if (value === 'default') delete state.calendarFonts[target];
+          else state.calendarFonts[target] = value;
+        } else {
+          state.font = value;
+          if (hasCalendarTiles()) state.calendarFontChanged = true;
+        }
+      }
       if (action === 'language') {
         state.calendarFontChanged = false;
         state.font = hasCalendarTiles() ? defaultCalendarFont() : fonts[value][0][0];
@@ -949,6 +1022,7 @@
           circles:true, holidays:true, terms:true, dateVisible:true, lunar:true, hiddenReferences:{},
           crop:{zoom:1,x:.5,y:.5}, media:null, calendarView:'month', calendarBackdrop:'#3d5262', calendarInk:null, calendarDim:.24,
           calendarStyles:{month:'boundary',year:'frame'}, calendarFontChanged:false,
+          calendarFonts:{}, calendarFontTarget:'all',
           calendarEntries:{}, tileSelection:1, cell:null };
         render();
         dialog.showModal();
