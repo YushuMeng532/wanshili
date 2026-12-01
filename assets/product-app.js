@@ -96,7 +96,7 @@ function calendar(){
  const y=view.getFullYear(),m=view.getMonth(),first=new Date(y,m,1,12),offset=(first.getDay()+6)%7;
  const start=new Date(y,m,1-offset,12),slots=Math.ceil((offset+new Date(y,m+1,0).getDate())/7)*7;
  const cells=Array.from({length:slots},(_,i)=>calendarCell(new Date(start.getTime()+i*DAY),m)).join('');
- const list=occurrences(selected),d=date(selected);$('page-content').innerHTML='<div class="calendar-layout"><div><section class="calendar-panel" aria-label="月历"><div class="calendar-toolbar"><div class="month-heading"><h2>'+y+'年'+(m+1)+'月</h2><p>MONTHLY CALENDAR</p></div>'+monthControls()+'</div><div class="weekday-grid">'+['一','二','三','四','五','六','日'].map(x=>'<span>'+x+'</span>').join('')+'</div><div class="month-grid">'+cells+'</div><div class="calendar-legend"><span><i class="legend-line"></i>正计时</span><span><i class="legend-line down"></i>倒数日</span><span><i class="legend-line birthday"></i>生日</span><span><i class="legend-line normal"></i>普通日程</span></div></section><p class="demo-note">'+(app.sampleData?'当前含示例事项，可自由新增或修改。':'')+'日历标记计划日和正计时起止日。下方天数跟随选中日期。</p></div><section class="day-panel" aria-label="当天事项"><header class="day-panel-header"><div><h2>'+(d.getMonth()+1)+'月'+d.getDate()+'日</h2><small>周'+['一','二','三','四','五','六','日'][weekday(selected)-1]+(selected===today?' · 今天':'')+'</small></div><span class="day-count">共'+list.length+'项</span></header>'+dayFestivals(selected)+'<div class="event-list">'+(list.length?list.map(e=>{const status=selected<today&&R.occurrence(app.events.find(x=>x.id===e.id),selected)?'occurred':'';return '<button class="event-row" data-event="'+esc(e.id)+'"><span class="event-icon '+e.type+'">'+icon(typeIcon[e.type])+'</span><span class="event-row-main"><strong>'+esc(e.title)+'</strong><small>'+[types[e.type],R.label(e,selected,app.events.find(x=>x.id===e.id))].filter(Boolean).join(' · ')+'</small></span><span class="record-dot '+(status||'')+'" aria-label="'+({occurred:'已发生',not_occurred:'未发生'}[status]||'未到发生日')+'">'+(status==='occurred'?'✓':'')+'</span></button>'}).join(''):empty())+'</div><div class="day-actions"><button type="button" class="primary" data-action="create">'+icon('plus')+'创建日程</button><button type="button" data-action="open-diary">'+icon('book')+(readDiary(selected)?'查看日记':'写日记')+'</button></div></section></div>'}
+ const list=occurrences(selected),d=date(selected);$('page-content').innerHTML='<div class="calendar-layout"><div><section class="calendar-panel" aria-label="月历"><div class="calendar-toolbar"><div class="month-heading"><h2>'+y+'年'+(m+1)+'月</h2><p>MONTHLY CALENDAR</p></div>'+monthControls()+'</div><div class="calendar-share-row"><button type="button" data-action="share-calendar" aria-haspopup="dialog">'+icon('layers')+'制作分享图</button></div><div class="weekday-grid">'+['一','二','三','四','五','六','日'].map(x=>'<span>'+x+'</span>').join('')+'</div><div class="month-grid">'+cells+'</div><div class="calendar-legend"><span><i class="legend-line"></i>正计时</span><span><i class="legend-line down"></i>倒数日</span><span><i class="legend-line birthday"></i>生日</span><span><i class="legend-line normal"></i>普通日程</span></div></section><p class="demo-note">'+(app.sampleData?'当前含示例事项，可自由新增或修改。':'')+'日历标记计划日和正计时起止日。下方天数跟随选中日期。</p></div><section class="day-panel" aria-label="当天事项"><header class="day-panel-header"><div><h2>'+(d.getMonth()+1)+'月'+d.getDate()+'日</h2><small>周'+['一','二','三','四','五','六','日'][weekday(selected)-1]+(selected===today?' · 今天':'')+'</small></div><span class="day-count">共'+list.length+'项</span></header>'+dayFestivals(selected)+'<div class="event-list">'+(list.length?list.map(e=>{const status=selected<today&&R.occurrence(app.events.find(x=>x.id===e.id),selected)?'occurred':'';return '<button class="event-row" data-event="'+esc(e.id)+'"><span class="event-icon '+e.type+'">'+icon(typeIcon[e.type])+'</span><span class="event-row-main"><strong>'+esc(e.title)+'</strong><small>'+[types[e.type],R.label(e,selected,app.events.find(x=>x.id===e.id))].filter(Boolean).join(' · ')+'</small></span><span class="record-dot '+(status||'')+'" aria-label="'+({occurred:'已发生',not_occurred:'未发生'}[status]||'未到发生日')+'">'+(status==='occurred'?'✓':'')+'</span></button>'}).join(''):empty())+'</div><div class="day-actions"><button type="button" class="primary" data-action="create">'+icon('plus')+'创建日程</button><button type="button" data-action="open-diary">'+icon('book')+(readDiary(selected)?'查看日记':'写日记')+'</button></div></section></div>'}
 function recurrenceLabel(e){const r=e.recurrence;if(e.type==='birthday'&&e.calendarType==='lunar')return '每年';if(e.type==='up')return '纪念日 · 按自然日累计';return {once:'仅一次',daily:'每天',weekly:'每周'+(r.weekdays||[]).map(n=>'一二三四五六日'[n-1]).join('、'),monthly:(r.monthDay||date(e.date).getDate())===31?'每月最后一天':'每月'+(r.monthDay||date(e.date).getDate())+'日',yearly:'每年'+((r.yearMonth??date(e.date).getMonth())+1)+'月'+(r.yearDay||date(e.date).getDate())+'日',workdays:'仅工作日',weekends:'仅周末'}[r.frequency]||'仅一次'}
 const statTypes=['normal','down','up','birthday'];
 const rangeLabels={month:'本月',week:'本周',custom:'自定义'};
@@ -789,7 +789,10 @@ document.addEventListener('click',e=>{const node=e.target.closest('button,[data-
   return;
 }if(node.dataset.frequency){frequency(node.dataset.frequency);return}if(node.dataset.weekday){node.classList.toggle('selected');node.setAttribute('aria-pressed',node.classList.contains('selected'));return}
  const action=node.dataset.action;if(!action)return;const v=view;
- if(action==='monthly-review'){
+ if(action==='share-calendar'){
+  if(storeReady)share.open('month');
+  else notify(storageIssue||'正在读取本地数据，请稍候。');
+ }else if(action==='monthly-review'){
   if(storeReady)aiClient.review();
   else notify(storageIssue||'正在读取本地数据，请稍候。');
  }else if(action==='open-diary'){
@@ -840,6 +843,27 @@ $('event-dialog').addEventListener('close',releaseEditLock);setInterval(()=>{con
 const preview=window.WanshiliPreview({open:sub,rerender:render});
 const aiClient=window.WanshiliAI({open:sub,openDraft:openAIDraft,prepareDraft:prepareAIDraft,matches:matchCalendar,
   openMatch:openAIMatch,monthlyReview,openReviewCalendar,readToday});
+const share=window.WanshiliShare({
+  dialog:$('share-dialog'),
+  getData:day=>{
+    const activeDay=day||selected;
+    const target=day?date(day):view;
+    const year=target.getFullYear(),month=target.getMonth()+1;
+    const offset=(new Date(year,month-1,1,12).getDay()+6)%7;
+    const cells=Array(offset).fill(null);
+    for(const key of rangeMonth(target)){
+      cells.push({day:date(key).getDate(),marked:app.events.some(event=>R.marked(event,key)),labels:F.forDate(key)});
+    }
+    while(cells.length%7)cells.push(null);
+    const stored=readDiary(activeDay), lunar=L.solarToLunar(activeDay), daily=date(activeDay);
+    const diary=stored?{
+      date:fmt(activeDay),year:daily.getFullYear(),month:daily.getMonth()+1,day:daily.getDate(),
+      lunar:lunar?'农历 '+L.formatDate(lunar.month,lunar.day,lunar.isLeap):'',
+      text:stored.text,references:stored.references||[]
+    }:null;
+    return {month:{year,month,cells},diary};
+  }
+});
 const diary=window.WanshiliDiary({
   content:$('page-content'),dialog:$('sub-dialog'),openDialog:sub,
   show:()=>{page='diary';render();window.scrollTo(0,0)},
@@ -848,7 +872,7 @@ const diary=window.WanshiliDiary({
     if(innerWidth<=700)openDayPanel();
     else document.querySelector('[data-action="open-diary"]')?.focus();
   },
-  read:readDiary,
+  read:readDiary,share:day=>share.open('diary',day),
   save:(day,text,version,references)=>transaction(data=>{
     const current=data.diaries?.[day];
     if((current?.version??null)!==version)throw Error('这篇日记已在另一个标签页更新。请先复制当前文字，再重新打开。');

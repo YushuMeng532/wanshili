@@ -7,7 +7,7 @@
 
   const normalized = value => value.normalize('NFKC').toLowerCase().replace(/[\p{P}\s]/gu, '');
 
-  window.WanshiliDiary = function ({ content, dialog, show, returnToDay, openDialog, read, save, schedules, fmt, icon, escape, validDay, ai, aiAvailable, attachDictation, notify }) {
+  window.WanshiliDiary = function ({ content, dialog, show, returnToDay, openDialog, read, share, save, schedules, fmt, icon, escape, validDay, ai, aiAvailable, attachDictation, notify }) {
     let entry = null;
     let leaving = false;
     const body = () => document.getElementById('diary-body');
@@ -28,6 +28,7 @@
         '<button type="button" data-diary="generate">' + icon('sparkle') + '语音记日记</button>' +
         '<button type="button" data-diary="schedules">' + icon('calendar') + '添加日程</button>' +
         (entry.aiReady ? polishButton : '') +
+        '<button type="button" data-diary="share" aria-haspopup="dialog">' + icon('layers') + '<span>制作分享图</span></button>' +
         '</div><p class="diary-status" role="status"></p>' +
         '<div class="diary-footer"><small>保存在当前浏览器</small>' +
         (entry.version ? '<button type="button" class="text-button diary-delete" data-diary="delete">删除日记</button>' : '') +
@@ -40,6 +41,9 @@
 
     function sync() {
       content.querySelector('[type="submit"]').disabled = entry.saving || !entry.text.trim();
+      const shareButton = content.querySelector('[data-diary="share"]');
+      shareButton.disabled = !entry.version || Boolean(dirty());
+      shareButton.querySelector('span').textContent = shareButton.disabled ? '保存后可制作分享图' : '制作分享图';
       const polish = content.querySelector('[data-diary="polish"]');
       if (polish) polish.disabled = !entry.text.trim();
     }
@@ -143,6 +147,7 @@
     function setReferences(items) {
       entry.references = Array.from(new Map(items.map(({ id, title }) => [id, { id, title }])).values());
       renderReferences();
+      sync();
     }
 
     function openAI(mode, selection) {
@@ -243,6 +248,7 @@
       const action = event.target.closest('[data-diary]')?.dataset.diary;
       if (!entry || !action || entry.saving) return;
       if (action === 'back') back();
+      if (action === 'share' && entry.version && !dirty()) share(entry.day);
       if (action === 'discard') exit();
       if (action === 'delete') {
         openDialog('删除这篇日记？', '<p>将删除 ' + escape(fmt(entry.day)) + ' 的日记。</p><div class="sub-actions">' +
