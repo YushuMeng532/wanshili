@@ -317,70 +317,148 @@
       if (type !== 'solid') dialog.querySelector('[data-share-file]').click();
     }
 
-    async function readFiles(files) {
-      if (!files.length) return;
+    const isVideo = file => file.type.startsWith('video/') || /\.(mp4|mov|webm|m4v|3gp)$/i.test(file.name);
+    const isImage = file => file.type.startsWith('image/') || /\.(jpe?g|png|webp|gif|heic|heif|avif)$/i.test(file.name);
+
+    function readSlice(blob, asText = false) {
+      return new Promise((resolve,reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = () => reject(reader.error);
+        if (asText) reader.readAsText(blob);
+        else reader.readAsArrayBuffer(blob);
+      });
+    }
+
+    async function embeddedMotion(photo) {
+      if (!photo || photo.size > 45*1024*1024) return null;
+      const metadata = await readSlice(photo.slice(0,512*1024),true);
+      const enabled = metadata.match(/\bMotionPhoto\s*=\s*["'](\d+)["']/);
+      if (enabled && enabled[1] !== '1') return null;
+      const items = metadata.match(/<[^<>]{1,1024}>/g) || [];
+      const videoItem = items.find(item => /\bSemantic\s*=\s*["']MotionPhoto["']/.test(item));
+      const length = videoItem ? videoItem.match(/\bLength\s*=\s*["'](\d+)["']/) :
+        enabled ? null : metadata.match(/\bMicroVideoOffset\s*=\s*["'](\d+)["']/);
+      const bytes = Number(length?.[1]);
+      if (!Number.isSafeInteger(bytes) || bytes < 128 || bytes >= photo.size) return null;
+      const start = photo.size-bytes;
+      const header = new Uint8Array(await readSlice(photo.slice(start,start+8)));
+      if (String.fromCharCode(...header.slice(4,8)) !== 'ftyp') return null;
+      return photo.slice(start,photo.size,'video/mp4');
+    }
+
+    async function loadCover(file,url) {
+      if (file.size > 45*1024*1024) throw Error('请选择小于 45 MB 的图片。');
+      const image = new Image();
+      try {
+        await mediaReady(image,'load',() => { image.src = url(file); });
+        return image;
+      } catch {
+        throw Error('当前设备读不出这张照片。请换一张 JPG 或 PNG，或补选从相册导出的视频。');
+      }
+    }
+
+    async function loadVideo(file,url) {
+      if (file.size > 150*1024*1024) throw Error('请选择小于 150 MB 的视频。');
+      const video = document.createElement('video');
+      video.muted = true;
+      video.playsInline = true;
+      video.setAttribute('playsinline','');
+      video.setAttribute('webkit-playsinline','');
+      video.preload = 'auto';
+      try {
+        try {
+          await mediaReady(video,'loadeddata',() => { video.src = url(file); });
+        } catch (error) {
+          const bridge = mediaBridge();
+          if (!isMiniTool() || !bridge?.writeTempFile || file.size > 8*1024*1024 ||
+              !(/\.mp4$/i.test(file.name || '') || file.type === 'video/mp4')) throw error;
+          const source = await bridge.writeTempFile({data:await motion.dataUrl(new Blob([file],{type:'video/mp4'}))});
+          if (!source?.filePath) throw error;
+          await mediaReady(video,'loadeddata',() => { video.src = source.filePath; });
+        }
+        if (!Number.isFinite(video.duration) || video.duration < .35) throw Error('请选择至少 0.35 秒的视频。');
+        return video;
+      } catch (error) {
+        video.pause();
+        video.removeAttribute('src');
+        video.load();
+        throw error;
+      }
+    }
+
+    async function readFiles(files, attachVideo = false) {
+      if (!files.length || !state) return;
       const session = state;
       const token = ++request;
+      const { type, media: previous } = session;
+      const live = type === 'live';
       const media = { urls: [] };
       const url = file => {
         const objectURL = URL.createObjectURL(file);
         media.urls.push(objectURL);
         return objectURL;
       };
-      const chosen = Array.from(files);
-      const videoFile = chosen.find(file => file.type.startsWith('video/') || /\.(mp4|mov|webm|m4v)$/i.test(file.name));
-      const imageFile = chosen.find(file => file !== videoFile);
+      const accepts = () => state === session && request === token;
+      let videoFile = type !== 'image' && files.find(isVideo);
+      const imageFile = type === 'video' ? null : attachVideo ? previous?.imageFile :
+        files.find(isImage) || files.find(file => !isVideo(file) && (!file.type || file.type === 'application/octet-stream'));
       message('正在载入素材…');
       try {
-        if (state.type === 'image' && !imageFile) throw Error('请选择一张图片。');
-        if (state.type !== 'image' && !videoFile) {
-          throw Error('请选择视频。实况照片可从相册先导出视频，再和封面照片一同选入。');
-        }
-        if (videoFile) {
-          if (videoFile.size > 150 * 1024 * 1024) throw Error('请选择小于 150 MB 的视频。');
-          const video = document.createElement('video');
-          video.muted = true;
-          video.playsInline = true;
-          video.setAttribute('playsinline','');
-          video.setAttribute('webkit-playsinline','');
-          video.preload = 'auto';
-          media.video = video;
-          try {
-            await mediaReady(video,'loadeddata',() => { video.src = url(videoFile); });
-          } catch (error) {
-            const bridge = mediaBridge();
-            if (!isMiniTool() || !bridge?.writeTempFile || videoFile.size > 8*1024*1024 ||
-                !(/\.mp4$/i.test(videoFile.name) || videoFile.type === 'video/mp4')) throw error;
-            const source = await bridge.writeTempFile({data:await motion.dataUrl(new Blob([videoFile],{type:'video/mp4'}))});
-            if (!source?.filePath) throw error;
-            await mediaReady(video,'loadeddata',() => { video.src = source.filePath; });
-          }
-          if (!Number.isFinite(video.duration) || video.duration < .35) throw Error('请选择至少 0.35 秒的视频。');
-          media.from = 0;
-          media.to = Math.min(video.duration, maxClip);
-          media.coverTime = 0;
-        }
+        if (!(videoFile || imageFile)) throw Error(type === 'video' || attachVideo ? '请选择一段视频。' : '请选择一张图片或实况视频。');
+        if (attachVideo && !videoFile) throw Error('请选择相册导出的 MP4 或 MOV 视频。');
+
+        let image, photoError, videoError;
         if (imageFile) {
-          if (imageFile.size > 45 * 1024 * 1024) throw Error('请选择小于 45 MB 的图片。');
-          const image = new Image();
-          await mediaReady(image, 'load', () => { image.src = url(imageFile); });
-          if (videoFile) media.cover = image;
-          else media.image = image;
+          try { image = await loadCover(imageFile,url); }
+          catch (error) { photoError = error; }
         }
-        if (state !== session || request !== token) { release(media); return; }
+        if (!accepts()) { release(media); return; }
+
+        if (live && !videoFile && imageFile) videoFile = await embeddedMotion(imageFile).catch(() => null);
+        if (videoFile) {
+          try { media.video = await loadVideo(videoFile,url); }
+          catch (error) { videoError = error; }
+        }
+        if (!accepts()) { release(media); return; }
+        if (attachVideo && !media.video) throw videoError;
+        if (!media.video && !image) throw videoError || photoError || Error('暂时无法读取素材。');
+
+        if (media.video) {
+          media.from = 0;
+          media.to = Math.min(media.video.duration,maxClip);
+          media.coverTime = 0;
+          media.cover = image;
+        } else media.image = image;
+        media.imageFile = image ? imageFile : null;
         stopPlayback();
         clearOutput();
-        release(state.media);
+        release(previous);
         state.media = media;
-        useMediaSize(media);
-        state.crop = { zoom: 1, x: .5, y: .5 };
+        if (!attachVideo || !previous) {
+          useMediaSize(media);
+          state.crop = {zoom:1,x:.5,y:.5};
+        }
         render();
-        dialog.querySelector('[data-share-action="next"]')?.focus();
+        const next = dialog.querySelector('[data-share-action="next"]');
+        (next || dialog.querySelector('[data-share-action="dynamic"]'))?.focus();
+        if (live && !media.video && videoError) message('动态片段未能播放，已保留封面。可以补选 MP4 视频。');
+        else if (live && media.video && photoError) message('封面未能读取，已用视频画面作为封面。');
+        else if (live && media.video) message('实况片段已载入。');
       } catch (error) {
         release(media);
-        if (state === session && request === token) message(error.message, true);
+        if (accepts()) message(error?.message || '无法读取动态片段，已保留原素材。',true);
       }
     }
+
+    function liveVideoPicker() {
+      return '<input data-share-live-video type="file" accept="video/*" hidden>';
+    }
+
+    function liveCoverNotice() {
+      return '<p class="share-hint" data-share-live-cover>已载入实况封面。可以继续制作图片，或补选视频后生成实况。</p>';
+    }
+
 
     const slider = (name, label, value, min, max, step) =>
       '<label class="share-slider"><span>' + label + '</span><input type="range" data-share-input="' + name +
@@ -405,11 +483,16 @@
         choice('视频','type','video',type === 'video') +
         choice('Live 图','type','live',type === 'live') +
         choice('使用纯色背景','type','solid',type === 'solid',state.kind === 'image') + '</div></fieldset>' +
-        (type === 'live' ? '<p class="share-hint">可选实况导出的视频，也可一并选封面。相册只返回照片时，请先把实况存储为视频。</p>' : '') +
+        (type === 'live' ? liveVideoPicker() +
+          (media && !media.video ? liveCoverNotice() : '') : '') +
         (media?.video ? '<input data-share-cover-file type="file" accept="image/*" hidden>' : '') +
         '<input data-share-file type="file" accept="' + fileKind + '"' + (type === 'live' ? ' multiple' : '') + ' hidden>' +
-        (type === 'solid' ? '<div class="share-row">' + button('背景颜色', 'color', 'data-value="background"') + '</div>' :
-          media ? '<div class="share-row">' + button('更换素材','replace') + (media.video ? button('选封面图片','replace-cover') : '') + button('移除素材','remove') + '</div>' : '') +
+        (type === 'solid' ? '<div class="share-row">' + button('背景颜色','color','data-value="background"') + '</div>' :
+          '<div class="share-row">' +
+          (media ? button('更换素材','replace') : button('选择文件','replace')) +
+          (type === 'live' && !media?.video ? button(media ? '补选视频' : '从相册选视频','add-live-video') : '') +
+          (media?.video ? button('选封面图片','replace-cover') : '') +
+          (media ? button('移除素材','remove') : '') + '</div>') +
         dimensionsControls() +
         (media?.video ? '<details class="share-details" open><summary>截取片段与封面</summary>' +
           '<p class="share-hint">动态最长 ' + maxClip + ' 秒。当前 <output data-share-clip>' + time(media.to - media.from) + '</output></p>' +
@@ -470,9 +553,12 @@
       const current = state.tab;
       const panels = { content: contentControls, style: styleControls, adjust: adjustmentControls };
       const dynamic = Boolean(state.media?.video);
+      const stillLive = state.type === 'live' && !dynamic;
       const canExport = dynamic && motion.supports(isMiniTool());
       return '<div class="share-edit-grid"><div class="share-editor-visual">' +
         stage('当前分享图实时预览') + stageTools() +
+        (stillLive ? liveVideoPicker() + liveCoverNotice() + '<div class="share-row">' +
+          button('补选视频','add-live-video') + '</div>' : '') +
         '<p class="share-hint" data-share-crop-warning hidden>日记过长，成品会按预览截取正文。</p>' +
         (state.media?.video ? '<div class="share-play-row">' + button('播放片段','play') + '</div>' : '') + '</div>' +
         '<div class="share-edit-controls"><nav aria-label="分享图编辑工具" class="share-tab-bar">' +
@@ -631,7 +717,10 @@
       if (name === 'end') media.to = clamp(value, .35, media.video.duration);
       if (name === 'start') media.to = clamp(media.to, media.from + .35, Math.min(media.from + maxClip, media.video.duration));
       if (name === 'end') media.from = clamp(media.from, Math.max(0, media.to - maxClip), media.to - .35);
-      if (name === 'cover' && media.cover) media.cover = null;
+      if (name === 'cover' && media.cover) {
+        media.cover = null;
+        media.imageFile = null;
+      }
       media.coverTime = clamp(name === 'cover' ? value : media.coverTime, media.from, media.to);
       const controls = dialog.querySelectorAll('[data-share-input]');
       for (const control of controls) {
@@ -898,6 +987,7 @@
         media.customCoverUrl = url;
         media.urls.push(url);
         media.cover = image;
+        media.imageFile = file;
         clearOutput();
         draw();
         message('已换成选中的封面。');
@@ -908,8 +998,13 @@
     }
 
     dialog.addEventListener('change', event => {
-      if (event.target.matches('[data-share-file]')) readFiles(event.target.files);
-      if (event.target.matches('[data-share-cover-file]')) {
+      const input = event.target;
+      if (input.matches('[data-share-file], [data-share-live-video]')) {
+        const files = Array.from(input.files);
+        input.value = '';
+        readFiles(files,input.matches('[data-share-live-video]'));
+      }
+      if (input.matches('[data-share-cover-file]')) {
         const file=event.target.files[0];
         event.target.value='';
         readCover(file);
@@ -968,8 +1063,13 @@
         return;
       }
       if (action === 'close') { dialog.close(); return; }
-      if (action === 'replace' || action === 'replace-cover') {
-        dialog.querySelector(action === 'replace-cover' ? '[data-share-cover-file]' : '[data-share-file]').click();
+      const sourcePicker = {
+        replace:'[data-share-file]',
+        'replace-cover':'[data-share-cover-file]',
+        'add-live-video':'[data-share-live-video]'
+      }[action];
+      if (sourcePicker) {
+        dialog.querySelector(sourcePicker).click();
         return;
       }
       if (['save','post','dynamic','motion-download','motion-cover','motion-share','motion-post'].includes(action)) { deliver(action); return; }
@@ -1023,7 +1123,7 @@
         finishColor(false);
       }
     });
-    dialog.addEventListener('close', () => {
+    function clearSession() {
       ++request;
       ++coverRequest;
       stopPlayback();
@@ -1033,11 +1133,16 @@
       preview = null;
       color = null;
       dialog.textContent = '';
+    }
+
+    dialog.addEventListener('close', () => {
+      if (!dialog.open && state) clearSession();
     });
 
     return {
       open(kind, day) {
         if (dialog.open) return;
+        if (state) clearSession();
         const data = getData(day);
         if (kind === 'diary' && !data.diary) return;
         state = { ...data, kind, step:1, type:'solid', style:'background', tab:'content', ratio:'portrait', freeSize:[1080,1440], panelPosition:{x:.5,y:1}, layer:'media',
