@@ -263,3 +263,194 @@
   .share-editor-visual {padding:5px 10px 3px}
   .share-editing .share-tool-panel {padding-right:12px;padding-left:12px}
 }
+
+/* Keep the same editing workspace around every export style. */
+#share-dialog {
+  --share-workspace:#1b222a;
+  --share-workspace-ink:#f2f5f7;
+  --share-action:#c2ddea;
+  --share-muted:#b9c7ce;
+  --share-line:#3b4953;
+  --share-warm:#141a21;
+  background:var(--share-workspace);
+  color:var(--share-workspace-ink);
+}
+#share-dialog.share-editing {--share-workspace:#1b222a;--share-action:#c2ddea}
+#share-dialog .share-heading {background:#1b222a;color:var(--share-workspace-ink);border-color:#35444e}
+#share-dialog .share-heading .share-close {color:#e9f0f4}
+#share-dialog .share-heading-actions {flex-wrap:nowrap}
+#share-dialog .share-stage {border-color:#3b4953}
+#share-dialog .share-editor-visual .share-stage {border:0;background:#161d24}
+#share-dialog .share-edit-controls {color:#edf4f7;background:#232d36;border-color:#384650}
+#share-dialog .share-tab-bar {background:#1a232c;border-color:#3a4851}
+#share-dialog .share-tab-bar button {color:#bdccd5}
+#share-dialog .share-tab-bar button[aria-pressed="true"] {color:#d3edfa}
+#share-dialog .share-tab-bar button[aria-pressed="true"]::after {background:#a5d2e8}
+#share-dialog .share-choices button,
+#share-dialog .share-row button,
+#share-dialog .share-styles button,
+#share-dialog .share-font-list button,
+#share-dialog .share-free-size input {
+  color:#edf4f7;
+  background:#303e48;
+  border-color:#4a5963;
+}
+#share-dialog .share-choices button[aria-pressed="true"],
+#share-dialog .share-styles button[aria-pressed="true"],
+#share-dialog .share-font-list button[aria-pressed="true"] {
+  color:#f0f9ff;
+  background:#345569;
+  border-color:#a7d5e8;
+}
+#share-dialog .share-font-sample {color:#effaff}
+#share-dialog .share-styles small,#share-dialog .share-font-list small {color:#bccdd7}
+#share-dialog .share-color-card {color:#23353e;--share-line:#dce4e5}
+#share-dialog .share-color-card button {color:#23353e}
+#share-dialog .share-save-restriction {color:#f1d6ae}
+#share-dialog .share-footer .primary,#share-dialog .share-cell-card .primary {
+  background:#c2ddea;border-color:#c2ddea;color:#203945;font-weight:700
+}
+
+.share-period {
+  display:flex;
+  flex-shrink:0;
+  justify-content:center;
+  gap:7px;
+  padding:6px 12px 2px;
+}
+#share-dialog .share-period button {
+  min-width:82px;
+  min-height:36px;
+  padding:4px 12px;
+  border-color:#51616c;
+  border-radius:9px;
+  color:#c9d7df;
+  background:#252f38;
+}
+#share-dialog .share-period button[aria-pressed="true"] {
+  color:#1c3542;background:#c2ddea;border-color:#c2ddea
+}
+.share-cell-text {display:grid;gap:5px;font-size:14px}
+.share-cell-overlay {
+  position:absolute;
+  top:0;right:0;bottom:0;left:0;
+  z-index:4;
+  display:flex;
+  align-items:flex-end;
+  justify-content:center;
+  background:rgba(10,18,24,.58);
+}
+.share-cell-card {
+  box-sizing:border-box;
+  width:100%;
+  max-width:520px;
+  max-height:100%;
+  padding:16px;
+  padding-bottom:calc(16px + env(safe-area-inset-bottom,0px));
+  overflow:auto;
+  border-top:1px solid #58717f;
+  border-radius:18px 18px 0 0;
+  color:#f2f8fa;
+  background:#25333e;
+}
+.share-cell-card header,.share-cell-card footer {display:flex;align-items:center;justify-content:space-between;gap:10px}
+.share-cell-card h3 {margin:0}
+.share-cell-card button {background:#334955;border-color:#69808c;color:#f4fafd}
+.share-cell-text {margin:13px 0 5px}
+.share-cell-text textarea {resize:vertical;background:#17252e;color:#eef4f7;padding:10px;border:1px solid #637e8e;border-radius:9px}
+.share-cell-card [data-share-cell-error] {font-size:13px;margin:5px 0;color:#ffccc2}
+.share-cell-card footer {justify-content:flex-end}
+@media(max-width:360px) {
+  #share-dialog .share-tab-bar button {padding-left:5px;padding-right:5px;font-size:13px}
+}
+
+
+#share-dialog.share-unbounded-dialog .share-save,
+#share-dialog .share-unbounded .share-period button {
+  border:0;
+  background:transparent;
+  color:#d2e0e8;
+  border-radius:0;
+}
+#share-dialog.share-unbounded-dialog .share-save {color:#cee9fa}
+#share-dialog .share-unbounded .share-period button[aria-pressed="true"] {
+  color:#f6fbff;
+  box-shadow:inset 0 -2px #9fc2d6;
+}
+#share-dialog .share-unbounded .share-stage {background:transparent}
+#share-dialog .share-unbounded .share-stage canvas {box-shadow:none;border-radius:0;cursor:pointer}
+
+#share-dialog.share-unbounded-dialog .share-cell-card button {
+  border:0;
+  border-radius:0;
+  background:transparent;
+  color:#e3eff6;
+  padding-left:4px;
+  padding-right:4px;
+}
+#share-dialog.share-unbounded-dialog .share-cell-card .primary {color:#b7dff2}
+
+.share-calendar-options {display:flex;justify-content:center;gap:6px}
+#share-dialog .share-unbounded .share-calendar-options button,
+#share-dialog .share-unbounded .share-tool-panel .share-row button,
+#share-dialog .share-unbounded .share-tool-panel .share-choices button {
+  color:#c4d4de;
+  background:transparent;
+  border:0;
+  border-radius:0;
+}
+#share-dialog .share-unbounded .share-calendar-options button[aria-pressed="true"],
+#share-dialog .share-unbounded .share-tool-panel .share-choices button[aria-pressed="true"] {
+  color:#edfaff;
+  box-shadow:inset 0 -2px #9fc2d6;
+}
+#share-dialog .share-unbounded .share-tool-panel .share-font-list button {
+  background:transparent;
+  border:0;
+  border-radius:0;
+  border-bottom:1px solid #394a54;
+}
+#share-dialog .share-unbounded .share-tool-panel .share-font-list button[aria-pressed="true"] {
+  box-shadow:inset 0 -2px #9fc2d6;
+}
+
+#share-dialog .share-heading .share-save {
+  background:#c2ddea;
+  color:#1c3644;
+  border:0;
+  border-radius:10px;
+}
+#share-dialog .share-unbounded .share-calendar-options button {
+  border-radius:999px;
+  padding-left:14px;
+  padding-right:14px;
+}
+#share-dialog .share-unbounded .share-calendar-options button[aria-pressed="true"],
+#share-dialog .share-unbounded .share-tool-panel .share-choices button[aria-pressed="true"] {
+  color:#e8f5fc;
+  background:#354451;
+  box-shadow:none;
+}
+#share-dialog .share-unbounded .share-tool-panel .share-row button,
+#share-dialog .share-unbounded .share-tool-panel .share-choices button {
+  border-radius:999px;
+}
+#share-dialog .share-unbounded .share-tool-panel .share-row button:hover,
+#share-dialog .share-unbounded .share-calendar-options button:hover {
+  background:#303d48;
+}
+#share-dialog .share-unbounded .share-tool-panel .share-font-list button {
+  border-bottom:0;
+  border-radius:10px;
+}
+#share-dialog .share-unbounded .share-tool-panel .share-font-list button[aria-pressed="true"] {
+  background:#354451;
+  box-shadow:none;
+}
+#share-dialog.share-unbounded-dialog .share-cell-card button {border-radius:10px}
+#share-dialog.share-unbounded-dialog .share-cell-card button:hover {background:#354451}
+#share-dialog .share-editing .share-color-card button,
+#share-dialog.share-unbounded-dialog .share-color-card button {border-color:transparent}
+@media(max-width:360px) {
+  #share-dialog .share-unbounded .share-calendar-options button {padding-left:10px;padding-right:10px}
+}

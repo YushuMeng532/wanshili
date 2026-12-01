@@ -169,12 +169,160 @@
       w,h,scale, base, travelX:rect.w-w, travelY:rect.h-h };
   }
 
+  function calendarTiles(state,width,height) {
+    const year = state.calendarView === 'year';
+    const style = state.calendarStyles[state.calendarView];
+    const verticalWeekdays = !year && style === 'grid';
+    const sundayFirst = !year && style !== 'boundary';
+    const {year:activeYear,month,cells} = state.month;
+    let days = cells;
+    if (year) days = Array.from({length:12},(_,i)=>({day:i+1}));
+    else if (sundayFirst) {
+      days = Array(new Date(activeYear,month-1,1,12).getDay()).fill(null).concat(cells.filter(Boolean));
+      while (days.length%7) days.push(null);
+    }
+    const columns = year ? (width/height > 1.05 ? 4 : 3) : verticalWeekdays ? days.length/7 : 7;
+    const rows = days.length/columns;
+    const framed = style === 'frame', connected = style === 'paper' || style === 'grid';
+    const gap = connected ? 0 : year ? 23 : framed ? 8 : 13;
+    const availableH = height*(style === 'frame' && !year ? .58 : .69);
+    const gridWidth = width*(style === 'frame' ? .76 : verticalWeekdays ? .80 : .86);
+    const aspect = year || framed || verticalWeekdays ? 1 : style === 'paper' ? 1.22 : .76;
+    const stepW = Math.min(gridWidth/columns,availableH/rows/aspect);
+    const stepH = stepW*aspect;
+    const x = (width-stepW*columns+gap)/2+(verticalWeekdays ? width*.022 : 0);
+    const y = height*.23+(availableH-stepH*rows)/2;
+    const tiles = days.map((day,index)=>{
+      const column = verticalWeekdays ? Math.floor(index/7) : index%columns;
+      const row = verticalWeekdays ? 6-index%7 : Math.floor(index/columns);
+      return {day,x:x+column*stepW,y:y+row*stepH,w:stepW-gap,h:stepH-gap};
+    });
+    return {tiles,year,style,verticalWeekdays,sundayFirst,x,y,stepW,stepH,gap,columns,rows};
+  }
+
+  function paintTiles(ctx,state,layout,width,height,media) {
+    const {tiles,year,style,verticalWeekdays,sundayFirst,x,y,stepW,stepH,gap,columns,rows} = layout;
+    const paper = style === 'paper';
+    const shade = paper ? state.panel : state.calendarBackdrop;
+    const rgb = [1,3,5].map(start=>parseInt(shade.slice(start,start+2),16));
+    const pale = !paper && (media || rgb[0]*.299+rgb[1]*.587+rgb[2]*.114 < 142);
+    const color = state.calendarInk || (pale ? '#fffaf4' : '#27343e');
+    const edge = paper ? '#ba8881' : pale ? '#f6f1e5' : '#566b75';
+    const english = state.language === 'en';
+
+    ctx.fillStyle = shade;
+    if (!media || paper) {
+      ctx.globalAlpha = media ? state.alpha : 1;
+      ctx.fillRect(0,0,width,height);
+      ctx.globalAlpha = 1;
+    } else {
+      ctx.globalAlpha = state.calendarDim;
+      ctx.fillRect(0,0,width,height);
+      ctx.globalAlpha = 1;
+    }
+    if (paper) {
+      ctx.fillStyle = 'rgba(129,103,85,.07)';
+      for (let i=0;i<1900;i++) {
+        ctx.fillRect(i*73.13%width,i*137.31%height,1+i%3,1);
+      }
+    }
+    const title = year ? String(state.month.year) : english ? months[state.month.month-1]+' '+state.month.year :
+      state.month.year+'年'+state.month.month+'月';
+    ctx.fillStyle = color;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.shadowColor = 'rgba(15,24,34,.65)';
+    ctx.shadowBlur = pale ? 6 : 0;
+    font(ctx,state,Math.min(style === 'boundary' ? 61 : 80,height*.09));
+    ctx.fillText(title,width/2,height*.13,width*.86);
+
+    if (!year) {
+      const names = english ? weekdays.slice() : Array.from('一二三四五六日');
+      if (sundayFirst) names.unshift(names.pop());
+      font(ctx,state,Math.min(29,stepW*.21));
+      for (let i=0;i<7;i++) {
+        ctx.fillText(names[i],verticalWeekdays ? x-width*.037 : x+i*stepW+(stepW-gap)/2,
+          verticalWeekdays ? y+(6-i+.5)*stepH : y-Math.min(33,stepH*.35));
+      }
+    }
+    for (const tile of tiles) {
+      const number = tile.day?.day;
+      if (number) {
+        const content = state.calendarEntries[(year ? 'y' : 'm')+number];
+        const label = year ? (english ? months[number-1].slice(0,3).toUpperCase() : number+'月') : String(number);
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(tile.x,tile.y,tile.w,tile.h);
+        ctx.clip();
+        ctx.shadowBlur = 0;
+        if (content?.image) cover(ctx,content.image,{x:.5,y:.5,zoom:1},tile.x,tile.y,tile.w,tile.h);
+        ctx.shadowBlur = pale || content?.image ? 7 : 0;
+        ctx.fillStyle = content?.image ? '#fffaf4' : paper && !state.calendarInk ? '#865357' : color;
+        const size = Math.min(30,tile.w*(year ? .17 : .23),tile.h*.23);
+        const centered = year || style === 'grid' && !content;
+        const labelY = style === 'grid' && !content ? tile.y+tile.h/2 : tile.y+size*.94;
+        ctx.textAlign = centered ? 'center' : 'left';
+        font(ctx,state,size);
+        ctx.fillText(label,tile.x+(centered ? tile.w/2 : size*.42),labelY,tile.w-size*.84);
+        if (!year && state.circles && tile.day.marked) {
+          ctx.strokeStyle = pale ? '#f4c6a7' : '#a65f55';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          const numberX = centered ? tile.x+tile.w/2 : tile.x+size;
+          ctx.ellipse(numberX,labelY,size*.78,size*.67,0,0,Math.PI*2);
+          ctx.stroke();
+        }
+        if (!year && !content) {
+          const detail = tile.day.labels?.find(item =>
+            item.category === 'solar-term' ? state.terms : state.holidays);
+          if (detail) {
+            ctx.fillStyle = color;
+            ctx.textAlign = 'center';
+            font(ctx,state,Math.min(18,tile.w*.18));
+            ctx.fillText(detail.shortName,tile.x+tile.w/2,tile.y+tile.h*.79,tile.w*.86);
+          }
+        }
+        if (content?.text) {
+          ctx.fillStyle = color;
+          const textSize = Math.min(24,tile.w*.23,tile.h*.21);
+          const step = textSize*1.29;
+          const top = tile.y+size*1.68;
+          const limit = Math.max(1,Math.floor((tile.y+tile.h-top)/step));
+          ctx.textAlign = 'center';
+          font(ctx,state,textSize);
+          const wrapped = lines(ctx,content.text,tile.w*.86,limit).rows;
+          const center = top+(tile.y+tile.h-top-wrapped.length*step)/2;
+          wrapped.forEach((line,index)=>ctx.fillText(line,tile.x+tile.w/2,center+(index+.5)*step,tile.w*.86));
+        }
+        ctx.restore();
+      }
+      if (style === 'frame') {
+        ctx.shadowBlur = 0;
+        ctx.strokeStyle = edge;
+        ctx.lineWidth = 2.8;
+        ctx.strokeRect(tile.x,tile.y,tile.w,tile.h);
+      }
+    }
+    if (paper || style === 'grid') {
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = edge;
+      ctx.lineWidth = paper ? 1.7 : 2.8;
+      ctx.beginPath();
+      for (let i=0;i<=columns;i++) {ctx.moveTo(x+i*stepW,y);ctx.lineTo(x+i*stepW,y+rows*stepH);}
+      for (let i=0;i<=rows;i++) {ctx.moveTo(x,y+i*stepH);ctx.lineTo(x+columns*stepW,y+i*stepH);}
+      ctx.stroke();
+    }
+  }
+
   function geometry(state, raw = false) {
     const width = 1080;
     const output = outputSize(state);
     const height = width * output.height / output.width;
     const all = { x:0, y:0, w:width, h:height };
     if (raw) return { width,height,photo:all };
+    if (state.kind === 'month') {
+      return {width,height,photo:all,calendar:calendarTiles(state,width,height)};
+    }
     const hasContent = state.kind !== 'image';
     if (state.style === 'background') {
       const gap = Math.min(62, height * .075);
@@ -224,7 +372,7 @@
   }
 
   function paint(canvas, state, media, raw = false) {
-    const {width,height,paper,photo,panel,tile} = geometry(state,raw);
+    const {width,height,paper,photo,panel,tile,calendar} = geometry(state,raw);
     const ctx = canvas.getContext('2d');
     ctx.save();
     ctx.scale(canvas.width / width, canvas.height / height);
@@ -238,6 +386,11 @@
       ctx.fillRect(photo.x,photo.y,photo.w,photo.h);
     }
     cover(ctx,media,state.crop,photo.x,photo.y,photo.w,photo.h);
+    if (calendar) {
+      paintTiles(ctx,state,calendar,width,height,media);
+      ctx.restore();
+      return false;
+    }
     if (tile) {
       ctx.globalAlpha = state.alpha;
       ctx.fillStyle = state.panel;
