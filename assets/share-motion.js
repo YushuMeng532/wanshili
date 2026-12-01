@@ -15,8 +15,8 @@
       Boolean(window.Mp4Muxer?.Muxer && window.Mp4Muxer?.ArrayBufferTarget);
   }
 
-  function supports(mp4Only) {
-    return Boolean(recorderType(mp4Only ? mp4Types : [...mp4Types, ...webmTypes]) || canEncodeMp4());
+  function supports(format) {
+    return format === 'webm' ? Boolean(recorderType(webmTypes)) : Boolean(recorderType(mp4Types) || canEncodeMp4());
   }
 
   function readBlob(blob, method) {
@@ -28,8 +28,6 @@
       reader[method](blob);
     });
   }
-
-  const dataUrl = blob => readBlob(blob, 'readAsDataURL');
 
   async function identify(blob) {
     const header = new Uint8Array(await readBlob(blob.slice(0,12), 'readAsArrayBuffer'));
@@ -204,20 +202,12 @@
     return decoderModule;
   }
 
-  function canvasLike(surface) {
-    const result = document.createElement('canvas');
-    result.width = surface.width;
-    result.height = surface.height;
-    return result;
-  }
-
   async function recordFromLocalFile(options) {
-    const {surface,sourceFile,from,to,coverTime,paint,bitrate} = options;
+    const {surface,sourceFile,from,to,paint,bitrate} = options;
     const module = await loadLocalDecoder();
     const {Input,BlobSource,VideoSampleSink,MP4,QTFF,WEBM} = module;
     const input = new Input({formats:[MP4,QTFF,WEBM].filter(Boolean),source:new BlobSource(sourceFile)});
     const sampleCanvas = document.createElement('canvas');
-    const poster = canvasLike(surface);
     let encoder;
     try {
       const track = await input.getPrimaryVideoTrack();
@@ -238,11 +228,6 @@
         sample.draw(sampleCanvas.getContext('2d'),0,0,width,height);
         paint(target,sampleCanvas);
       }
-      const thumbnail = await timing.getSample(Math.max(start,Math.min(coverTime,to)));
-      if (thumbnail) {
-        try { drawSample(thumbnail,poster); }
-        finally { thumbnail.close(); }
-      }
       const count = Math.ceil(duration*clipRate);
       const timestamps = Array.from({length:count},(_,index) => start+index/clipRate);
       let index = 0, written = 0;
@@ -252,7 +237,6 @@
         try {
           if (document.hidden) throw Error('请返回页面前台后重新合成。');
           drawSample(sample,surface);
-          if (!thumbnail && !written) poster.getContext('2d').drawImage(surface,0,0);
           const timestamp = Math.round(elapsed*1000000);
           const frameDuration = Math.max(1,Math.round(Math.min(1/clipRate,duration-elapsed)*1000000));
           encoder.add(timestamp,frameDuration);
@@ -261,38 +245,20 @@
         if (encoder.queueSize > 6) await encoder.flush();
       }
       if (!written) throw Error('未读取到所选的片段。');
-      return {blob:await encoder.finish(),format:'mp4',cover:poster};
+      return {blob:await encoder.finish()};
     } finally {
       encoder?.close();
       input.dispose();
     }
   }
 
-  async function captureCover(options) {
-    const {surface,video,coverTime,seek,paint} = options;
-    const cover = canvasLike(surface);
-    try {
-      await seek(video,coverTime);
-      paint(cover,video);
-      assertReadable(cover);
-    } catch {
-      cover.width = surface.width;
-      cover.getContext('2d').drawImage(surface,0,0);
-      assertReadable(cover);
-    }
-    return cover;
-  }
-
   async function recordFromElement(options) {
-    const mp4 = recorderType(mp4Types);
+    const {format} = options;
+    const type = recorderType(format === 'webm' ? webmTypes : mp4Types);
     const members = [];
-    if (mp4) members.push(config => recordWithBrowser(config,mp4));
-    if (canEncodeMp4()) members.push(recordWithWebCodecs);
-    if (!options.mp4Only) {
-      const webm = recorderType(webmTypes);
-      if (webm) members.push(config => recordWithBrowser(config,webm));
-    }
-    if (!members.length) throw Error(options.mp4Only ? '当前小红书客户端未提供 MP4 合成能力，可用手机浏览器导出。' : '当前浏览器无法合成视频，可换用系统浏览器。');
+    if (type) members.push(config => recordWithBrowser(config,type));
+    if (format === 'mp4' && canEncodeMp4()) members.push(recordWithWebCodecs);
+    if (!members.length) throw Error('当前浏览器无法按原格式保存这段视频。');
     const {surface,video,from,seek,paint} = options;
     const config = {...options,paint:() => paint(surface,video)};
     let issue;
@@ -303,9 +269,8 @@
         config.paint();
         assertReadable(surface);
         const blob = await run(config);
-        const format = await identify(blob);
-        if (options.mp4Only && format !== 'mp4') throw Error('小红书发布需要 MP4 文件。');
-        return {blob,format,cover:await captureCover(options)};
+        if (await identify(blob) !== format) throw Error('当前浏览器无法按原格式保存这段视频。');
+        return {blob};
       } catch (error) {
         issue = error;
         if (document.hidden || isSourceSecurityError(error)) throw error;
@@ -318,7 +283,7 @@
     try { return await recordFromElement(options); }
     catch (error) { if (!isSourceSecurityError(error)) throw error; }
     const {surface,sourceFile} = options;
-    if (sourceFile && canEncodeMp4() && typeof VideoDecoder === 'function') {
+    if (sourceFile && options.format === 'mp4' && canEncodeMp4() && typeof VideoDecoder === 'function') {
       try {
         surface.width = surface.width;
         return await recordFromLocalFile(options);
@@ -336,8 +301,8 @@
         if (duplicate) options.releaseVideo(duplicate);
       }
     }
-    throw Error('当前客户端无法读取这段视频进行合成。请从相册导出 MP4 后重新选入，或用万事历网页版生成。');
+    throw Error('当前浏览器无法读取这段视频。请从相册重新选择原文件再试。');
   }
 
-  window.WanshiliShareMotion = { supports, encode, dataUrl };
+  window.WanshiliShareMotion = { supports, encode };
 })();

@@ -91,7 +91,7 @@
     const painter = window.WanshiliShareCanvas;
     const motion = window.WanshiliShareMotion;
     let state, preview, color, frame = 0, busy = false, request = 0;
-    let coverRequest = 0, playback = false, output;
+    let coverRequest = 0, playback = false;
     const small = canvas();
     small.width = 360;
     small.height = 450;
@@ -210,7 +210,6 @@
       const { photo } = painter.geometry(state,state.step === 1);
       const middle = {x:photo.x+photo.w/2,y:photo.y+photo.h/2};
       moveMedia(middle,middle,factor);
-      clearOutput();
       draw();
     }
 
@@ -236,7 +235,6 @@
       if (next.layer === 'panel') movePanel(next.x-gesture.x,next.y-gesture.y);
       else moveMedia(gesture,next,gesture.gap && next.gap ? next.gap/gesture.gap : 1);
       gesture = next;
-      clearOutput();
       draw();
     }
 
@@ -260,7 +258,6 @@
       event.preventDefault();
       if (movablePanel() && (!mediaEl() || state.layer === 'panel')) movePanel(...shift);
       else moveMedia({x:0,y:0},{x:shift[0],y:shift[1]});
-      clearOutput();
       draw();
     });
 
@@ -283,25 +280,17 @@
       media.urls.forEach(url => URL.revokeObjectURL(url));
     }
 
-    function clearOutput() {
-      if (!output) return;
-      URL.revokeObjectURL(output.url);
-      output = null;
-      dialog.querySelector('[data-share-result]')?.remove();
-    }
-
     function stopPlayback() {
       playback = false;
       cancelAnimationFrame(frame);
       if (state?.media?.video) state.media.video.pause();
       const playButton=dialog.querySelector('[data-share-action="play"]');
-      if(playButton)playButton.textContent='播放片段';
+      if(playButton)playButton.textContent=playButton.dataset.playLabel;
     }
 
     function resetMedia(type) {
       ++request;
       stopPlayback();
-      clearOutput();
       release(state.media);
       state.media = null;
       state.type = type;
@@ -322,19 +311,28 @@
     const isVideo = file => file.type.startsWith('video/') || /\.(mp4|mov|webm|m4v|3gp)$/i.test(file.name);
     const isImage = file => file.type.startsWith('image/') || /\.(jpe?g|png|webp|gif|heic|heif|avif)$/i.test(file.name);
 
-    function readSlice(blob, asText = false) {
+    function readFile(blob, method = 'readAsArrayBuffer') {
       return new Promise((resolve,reject) => {
         const reader = new FileReader();
         reader.onload = () => resolve(reader.result);
         reader.onerror = () => reject(reader.error);
-        if (asText) reader.readAsText(blob);
-        else reader.readAsArrayBuffer(blob);
+        reader.onabort = () => reject(new DOMException('已取消读取。','AbortError'));
+        reader[method](blob);
       });
+    }
+
+    async function photoFormat(file) {
+      const bytes = new Uint8Array(await readFile(file.slice(0,12)));
+      if (bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255) return 'jpeg';
+      if ([137,80,78,71,13,10,26,10].every((byte,index) => bytes[index] === byte)) return 'png';
+      if (String.fromCharCode(...bytes.slice(0,4)) === 'RIFF' &&
+          String.fromCharCode(...bytes.slice(8,12)) === 'WEBP') return 'webp';
+      return '';
     }
 
     async function embeddedMotion(photo) {
       if (!photo || photo.size > 45*1024*1024) return null;
-      const metadata = await readSlice(photo.slice(0,512*1024),true);
+      const metadata = await readFile(photo.slice(0,512*1024),'readAsText');
       const enabled = metadata.match(/\bMotionPhoto\s*=\s*["'](\d+)["']/);
       if (enabled && enabled[1] !== '1') return null;
       const items = metadata.match(/<[^<>]{1,1024}>/g) || [];
@@ -344,7 +342,7 @@
       const bytes = Number(length?.[1]);
       if (!Number.isSafeInteger(bytes) || bytes < 128 || bytes >= photo.size) return null;
       const start = photo.size-bytes;
-      const header = new Uint8Array(await readSlice(photo.slice(start,start+8)));
+      const header = new Uint8Array(await readFile(photo.slice(start,start+8)));
       if (String.fromCharCode(...header.slice(4,8)) !== 'ftyp') return null;
       return photo.slice(start,photo.size,'video/mp4');
     }
@@ -374,7 +372,7 @@
       if (file.size > 12*1024*1024) throw Error('视频过大，无法重新载入此片段。');
       const type = file.type.startsWith('video/') ? file.type :
         /\.mov$/i.test(file.name || '') ? 'video/quicktime' : 'video/mp4';
-      const data = await motion.dataUrl(new Blob([file],{type}));
+      const data = await readFile(new Blob([file],{type}),'readAsDataURL');
       const video = createVideo();
       try {
         await mediaReady(video,'loadeddata',() => { video.src = data; });
@@ -392,7 +390,7 @@
           const bridge = mediaBridge();
           if (!isMiniTool() || !bridge?.writeTempFile || file.size > 8*1024*1024 ||
               !(/\.mp4$/i.test(file.name || '') || file.type === 'video/mp4')) throw error;
-          const source = await bridge.writeTempFile({data:await motion.dataUrl(new Blob([file],{type:'video/mp4'}))});
+          const source = await bridge.writeTempFile({data:await readFile(new Blob([file],{type:'video/mp4'}),'readAsDataURL')});
           if (!source?.filePath) throw error;
           await mediaReady(video,'loadeddata',() => { video.src = source.filePath; });
         }
@@ -409,7 +407,7 @@
       const session = state;
       const token = ++request;
       const { type, media: previous } = session;
-      const live = type === 'live';
+      let live = type === 'live';
       const media = { urls: [] };
       const url = file => {
         const objectURL = URL.createObjectURL(file);
@@ -432,7 +430,11 @@
         }
         if (!accepts()) { release(media); return; }
 
-        if (live && !videoFile && imageFile) videoFile = await embeddedMotion(imageFile).catch(() => null);
+        if (image) media.imageFormat = await photoFormat(imageFile);
+        if (!videoFile && (live || media.imageFormat === 'jpeg')) {
+          videoFile = await embeddedMotion(imageFile).catch(() => null);
+          live = live || Boolean(videoFile);
+        }
         if (videoFile) {
           try { media.video = await loadVideo(videoFile,url); }
           catch (error) { videoError = error; }
@@ -450,16 +452,16 @@
         } else media.image = image;
         media.imageFile = image ? imageFile : null;
         stopPlayback();
-        clearOutput();
         release(previous);
         state.media = media;
+        if (live) state.type = 'live';
         if (!attachVideo || !previous) {
           useMediaSize(media);
           state.crop = {zoom:1,x:.5,y:.5};
         }
         render();
         const next = dialog.querySelector('[data-share-action="next"]');
-        (next || dialog.querySelector('[data-share-action="dynamic"]'))?.focus();
+        (next || dialog.querySelector('[data-share-action="save"]'))?.focus();
         if (live && !media.video && videoError) message('动态片段未能播放，已保留封面。可以补选 MP4 视频。');
         else if (live && media.video && photoError) message('封面未能读取，已用视频画面作为封面。');
         else if (live && media.video) message('实况片段已载入。');
@@ -474,7 +476,7 @@
     }
 
     function liveCoverNotice() {
-      return '<p class="share-hint" data-share-live-cover>已载入实况封面。可以继续制作图片，或补选视频后生成实况。</p>';
+      return '<p class="share-hint" data-share-live-cover>相册只提供了静态画面。补选动态片段后可预览完整实况。</p>';
     }
 
 
@@ -503,20 +505,20 @@
         choice('使用纯色背景','type','solid',type === 'solid',state.kind === 'image') + '</div></fieldset>' +
         (type === 'live' ? liveVideoPicker() +
           (media && !media.video ? liveCoverNotice() : '') : '') +
-        (media?.video ? '<input data-share-cover-file type="file" accept="image/*" hidden>' : '') +
+        (type === 'live' && media?.video ? '<input data-share-cover-file type="file" accept="image/*" hidden>' : '') +
         '<input data-share-file type="file" accept="' + fileKind + '"' + (type === 'live' ? ' multiple' : '') + ' hidden>' +
         (type === 'solid' ? '<div class="share-row">' + button('背景颜色','color','data-value="background"') + '</div>' :
           '<div class="share-row">' +
           (media ? button('更换素材','replace') : button('选择文件','replace')) +
           (type === 'live' && !media?.video ? button(media ? '补选视频' : '从相册选视频','add-live-video') : '') +
-          (media?.video ? button('选封面图片','replace-cover') : '') +
+          (type === 'live' && media?.video ? button('选封面图片','replace-cover') : '') +
           (media ? button('移除素材','remove') : '') + '</div>') +
         dimensionsControls() +
-        (media?.video ? '<details class="share-details" open><summary>截取片段与封面</summary>' +
+        (media?.video ? '<details class="share-details" open><summary>' + (type === 'live' ? '截取片段与封面' : '截取片段') + '</summary>' +
           '<p class="share-hint">动态最长 ' + maxClip + ' 秒。当前 <output data-share-clip>' + time(media.to - media.from) + '</output></p>' +
           slider('start','片段起点',media.from,0,Math.max(0,media.video.duration-.35),.05) +
           slider('end','片段终点',media.to,.35,media.video.duration,.05) +
-          slider('cover','封面时间',media.coverTime,media.from,media.to,.05) + '</details>' : '') +
+          (type === 'live' ? slider('cover','封面时间',media.coverTime,media.from,media.to,.05) : '') + '</details>' : '') +
         '</div></div><footer class="share-footer">' + button('下一步','next','class="primary"' + (nextDisabled ? ' disabled' : '')) + '</footer>';
     }
 
@@ -566,27 +568,45 @@
         '</div></fieldset></div>';
     }
 
-    function editView() {
+    function saveOptions() {
+      const mini = isMiniTool();
+      if (state.type === 'live') {
+        return { issue: mini ? '小红书小工具暂不支持将实况照片保存到相册。' : '网页版暂不支持将编辑后的实况照片存入相册。' };
+      }
+      if (state.type === 'video') {
+        if (mini) return { issue: '小红书小工具暂不支持将视频保存到相册。' };
+        const file = state.media?.videoFile;
+        const name = file?.name.toLowerCase() || '';
+        const format = name.endsWith('.mp4') || (!name.includes('.') && file?.type === 'video/mp4') ? 'mp4' :
+          name.endsWith('.webm') || (!name.includes('.') && file?.type === 'video/webm') ? 'webm' : '';
+        if (!format) return { issue: '网页版暂只支持按 MP4 或 WebM 原格式保存视频。' };
+        return motion.supports(format) ? { video: format } : { issue: '当前浏览器无法按原格式保存这段视频。' };
+      }
+      const format = state.media ? state.media.imageFormat : 'png';
+      if (!format) return { issue: '暂不支持按原格式保存这张图片。可选择 JPG、PNG 或 WebP。' };
+      if (mini && !mediaBridge()?.saveImageToPhotosAlbum) return { issue: '请在支持保存到相册的小红书 App 中打开。' };
+      return { image: format };
+    }
+
+    function editView(options) {
       const tabs = [['content','内容'],['style','样式'],['adjust','调整']];
-      const current = state.tab;
+      const { tab:current, media, type } = state;
       const panels = { content: contentControls, style: styleControls, adjust: adjustmentControls };
-      const dynamic = Boolean(state.media?.video);
-      const stillLive = state.type === 'live' && !dynamic;
-      const canExport = dynamic && motion.supports(isMiniTool());
+      const live = type === 'live';
       return '<div class="share-edit-grid"><div class="share-editor-visual">' +
+        (media?.video || live ? '<div class="share-media-bar">' +
+          (media?.video ? button(live ? '播放实况' : '播放片段','play','data-play-label="' + (live ? '播放实况' : '播放片段') + '"') :
+            liveVideoPicker() + button('补选动态片段','add-live-video')) +
+          (live && media?.video ? '<input data-share-cover-file type="file" accept="image/*" hidden>' +
+            button('更换封面','replace-cover') : '') + '</div>' : '') +
         stage('当前分享图实时预览') + stageTools() +
-        (stillLive ? liveVideoPicker() + liveCoverNotice() + '<div class="share-row">' +
-          button('补选视频','add-live-video') + '</div>' : '') +
-        '<p class="share-hint" data-share-crop-warning hidden>日记过长，成品会按预览截取正文。</p>' +
-        (state.media?.video ? '<div class="share-play-row">' + button('播放片段','play') + '</div>' : '') + '</div>' +
-        '<div class="share-edit-controls"><nav aria-label="分享图编辑工具" class="share-tab-bar">' +
-        tabs.map(([key,label]) => choice(label,'tab',key,current === key)).join('') + '</nav>' +
-        '<section class="share-tool-panel" aria-label="' + tabs.find(([key]) => current === key)[1] + '">' + panels[current]() +
-        '</section></div></div><footer class="share-footer">' + button('保存图片','save','class="' + (dynamic ? '' : 'primary') + '"') +
-        (dynamic ? button(state.type === 'live' ? '生成实况文件' : '生成视频','dynamic','class="primary"') : button('发小红书','post')) +
-        '</footer>' +
-        (dynamic && !canExport ? '<p class="share-hint">此环境暂未检测到视频编码能力，可预览素材和保存封面。</p>' : '') +
-        '<div data-share-output-slot></div>';
+        '<p class="share-hint share-crop-notice" data-share-crop-warning hidden>日记过长，成品会按预览截取正文。</p></div>' +
+        '<div class="share-edit-controls">' +
+        (options.issue ? '<p id="share-save-restriction" class="share-save-restriction">' + options.issue + '</p>' : '') +
+        '<section class="share-tool-panel" aria-label="' + tabs.find(([key]) => current === key)[1] +
+        '" data-share-panel="' + current + '">' + panels[current]() + '</section>' +
+        '<nav aria-label="分享图编辑工具" class="share-tab-bar">' +
+        tabs.map(([key,label]) => choice(label,'tab',key,current === key)).join('') + '</nav></div></div>';
     }
 
     function render(focus) {
@@ -595,14 +615,21 @@
       pointers.clear();
       gesture = null;
       const step = state.step;
+      const editing = step === 2;
+      const previousPanel = dialog.querySelector('[data-share-panel="' + state.tab + '"]');
+      const toolScroll = previousPanel?.scrollTop || 0;
+      const options = editing ? saveOptions() : {};
+      dialog.classList.toggle('share-editing',editing);
       dialog.innerHTML = '<div class="share-shell"><header class="share-heading"><div>' +
-        (step === 2 ? button('返回素材','back','class="share-back"') : '') +
-        '<div class="share-step">0' + step + ' / 02</div><h2 id="share-dialog-title">' +
-        (step === 1 ? '选择素材' : '编辑分享图') + '</h2></div>' +
+        (editing ? button('‹','back','class="share-back" aria-label="返回素材"') : '') +
+        '<h2 id="share-dialog-title">' + (editing ? '编辑分享图' : '选择素材') + '</h2></div><div class="share-heading-actions">' +
         button('关闭','close','class="share-close" aria-label="关闭分享图编辑器"') +
-        '</header><div class="share-main">' + (step === 1 ? chooseView() : editView()) + '</div>' +
+        (editing ? button(isMiniTool() ? '保存到相册' : '保存','save','class="primary share-save"' +
+          (options.issue ? ' disabled aria-describedby="share-save-restriction"' : '')) : '') +
+        '</div></header><div class="share-main">' + (editing ? editView(options) : chooseView()) + '</div>' +
         '<p role="status" aria-live="polite" data-share-status class="share-status"></p>' +
         button('取消取色','cancel-sample','class="share-sample-cancel" hidden') + '</div>';
+      if (editing && toolScroll) dialog.querySelector('[data-share-panel]').scrollTop = toolScroll;
       preview = dialog.querySelector('[data-share-preview]');
       if (step === 2) {
         loadActiveFont();
@@ -611,7 +638,6 @@
         }
       }
       draw();
-      if(output && step === 2) showOutput(false);
       if (focus) dialog.querySelector(focus)?.focus();
     }
 
@@ -767,7 +793,7 @@
       if (playback) {
         stopPlayback();
         await seek(media.video, media.coverTime);
-        control.textContent = '播放片段';
+        control.textContent = control.dataset.playLabel;
         draw();
         return;
       }
@@ -780,7 +806,7 @@
         draw();
         if (media.video.currentTime >= media.to || media.video.ended) {
           stopPlayback();
-          control.textContent = '播放片段';
+          control.textContent = control.dataset.playLabel;
           seek(media.video, media.coverTime).then(draw).catch(() => {});
         } else frame = requestAnimationFrame(tick);
       };
@@ -807,170 +833,71 @@
       setTimeout(() => URL.revokeObjectURL(url), 30000);
     }
 
-    async function exportImage(action) {
+    async function exportImage(format) {
       await loadActiveFont();
       const image = canvas();
-      const size=painter.outputSize(state);
+      const size = painter.outputSize(state);
       image.width = size.width;
       image.height = size.height;
-      if (state.media?.video && !state.media.cover) await seek(state.media.video, state.media.coverTime);
-      painter.paint(image, state, state.media?.cover || mediaEl());
+      painter.paint(image,state,mediaEl());
+      const mime = 'image/' + format;
+      const blob = await blobOf(image,mime);
+      if (blob.type !== mime) throw Error('当前设备不支持保存为原图片格式。');
       if (isMiniTool()) {
         const bridge = mediaBridge();
-        const data = image.toDataURL('image/png');
-        if (action === 'save' && bridge?.saveImageToPhotosAlbum) {
-          const response = await bridge.saveImageToPhotosAlbum({ filePath: data });
-          if (response?.errMsg && !response.errMsg.endsWith(':ok')) throw Error('保存失败，请检查相册权限。');
-          message('已保存到相册。');
-        } else if (action === 'post' && bridge?.postNote) {
-          const response = await bridge.postNote({ pageType: 'photo_publish', mediaInfo: { image_resources: [{url:data}] } });
-          if (response?.errMsg && !response.errMsg.endsWith(':ok')) throw Error('未完成分享，可重新打开发布页。');
-          message('已返回分享图。');
-        } else throw Error('请在支持保存和发笔记的小红书 App 中打开。');
+        const data = await readFile(blob,'readAsDataURL');
+        let filePath = data;
+        if (blob.size > 1024*1024 && bridge.writeTempFile) {
+          const local = await bridge.writeTempFile({data});
+          if (!local?.filePath) throw Error('未能生成保存文件，请重试。');
+          filePath = local.filePath;
+        }
+        const result = await bridge.saveImageToPhotosAlbum({filePath});
+        if (!result?.errMsg?.endsWith(':ok')) throw Error('未能确认保存。请查看相册，或检查小红书的相册权限。');
+        message('已保存到相册。');
         return;
       }
-      const file = new File([await blobOf(image)], '万事历分享图.png', { type: 'image/png' });
-      if (action === 'post' && navigator.canShare?.({files:[file]})) {
-        await navigator.share({files:[file]});
-        message('已打开系统分享。');
-      } else {
-        saveBrowserFile(file);
-        message(action === 'post' ? '已下载图片，可打开小红书上传。' : '已下载图片。');
-      }
+      saveBrowserFile(new File([blob],'万事历分享图.' + (format === 'jpeg' ? 'jpg' : format),{type:mime}));
+      message('已下载图片，可在浏览器下载记录中查看。');
     }
 
-    async function drawCover(maxEdge = 1440) {
-      await loadActiveFont();
-      const image = canvas();
-      const size = painter.outputSize(state,maxEdge);
-      image.width = size.width;
-      image.height = size.height;
-      if (state.media?.video && !state.media.cover) {
-        await seek(state.media.video,state.media.coverTime);
-      }
-      painter.paint(image,state,state.media?.cover || mediaEl());
-      return image;
-    }
-
-    function showOutput(focus = true) {
-      const slot = dialog.querySelector('[data-share-output-slot]');
-      if (!slot || !output) return;
-      const mini = isMiniTool();
-      slot.innerHTML = '<section class="share-result" data-share-result aria-label="编辑后的成品">' +
-        '<h3 tabindex="-1">' + (output.live ? '实况成品' : '视频成品') + '</h3>' +
-        '<video controls muted playsinline preload="metadata" aria-label="播放编辑后的视频"></video>' +
-        '<p class="share-hint">' + (output.live ? '实况文件包含封面和视频。' : '') +
-        output.video.type.split('/')[1].toUpperCase() + ' 视频 · 静音</p><div class="share-row">' +
-        (mini ? button(output.live ? '发实况笔记' : '发视频笔记','motion-post','class="primary"') +
-          button('保存封面','motion-cover') : button(output.live ? '分享封面和视频' : '分享视频','motion-share','class="primary"') +
-          button('保存视频','motion-download') + (output.live ? button('保存封面','motion-cover') : '')) +
-        '</div></section>';
-      const player = slot.querySelector('video');
-      player.src = output.url;
-      player.addEventListener('error', () => {
-        player.hidden = true;
-        message('此处暂时无法播放成品，仍可尝试保存或分享。');
-      }, {once:true});
-      if (focus) slot.querySelector('h3').focus();
-    }
-
-    async function exportDynamic() {
+    async function exportVideo(format) {
       const {video,videoFile,from,to,coverTime} = state.media;
       const surface = canvas();
-      const size = painter.outputSize(state,isMiniTool() ? 720 : 960);
+      const size = painter.outputSize(state,960);
       surface.width = size.width;
       surface.height = size.height;
       let result;
       try {
         await loadActiveFont();
         result = await motion.encode({
-          video,sourceFile:videoFile,from,to,coverTime,surface,seek,
-          openDataVideo,releaseVideo,mp4Only:isMiniTool(),
-          bitrate:isMiniTool() ? 1800000 : 3000000,
-          paint:(target,frameSource) => painter.paint(target,state,frameSource)
+          video,sourceFile:videoFile,from,to,surface,seek,openDataVideo,releaseVideo,format,
+          bitrate:3000000,paint:(target,frameSource) => painter.paint(target,state,frameSource)
         });
       } finally {
         video.pause();
         try { await seek(video,coverTime); } catch {}
         draw();
       }
-      const stamp = Date.now();
-      const suffix = state.type === 'live' ? '实况' : '视频';
-      const movie = new File([result.blob],'万事历-'+suffix+'-'+stamp+'.'+result.format,{type:'video/'+result.format});
-      let coverBlob;
-      if (state.media.cover) {
-        try { coverBlob = await blobOf(await drawCover(isMiniTool() ? 720 : 960),'image/jpeg'); }
-        catch (error) { if (error.name !== 'SecurityError') throw error; }
-      }
-      const cover = new File([coverBlob || await blobOf(result.cover,'image/jpeg')],
-        '万事历-封面-'+stamp+'.jpg',{type:'image/jpeg'});
-      output = {video:movie,cover,live:state.type === 'live',url:URL.createObjectURL(movie)};
-      showOutput();
-      message('成品已生成，可播放后保存或分享。');
+      saveBrowserFile(new File([result.blob],'万事历分享视频.' + format,{type:'video/' + format}));
+      message('已下载视频，可在浏览器下载记录中查看。');
     }
 
-    async function albumCover(file) {
-      const bridge = mediaBridge();
-      if (!bridge?.saveImageToPhotosAlbum) throw Error('当前客户端无法保存封面，请更新小红书。');
-      const result = await bridge.saveImageToPhotosAlbum({filePath:await motion.dataUrl(file)});
-      if (result?.errMsg && !result.errMsg.endsWith(':ok')) throw Error('封面保存失败，请检查相册权限。');
-      message('封面已保存到相册。');
-    }
-
-    async function tempFile(file, bridge) {
-      const data = await motion.dataUrl(file);
-      if (!bridge.writeTempFile) return data;
-      const result = await bridge.writeTempFile({data});
-      if (!result?.filePath) throw Error('生成发布文件失败，可重新尝试。');
-      return result.filePath;
-    }
-
-    async function deliverMotion(action) {
-      const { video,cover,live } = output;
-      if (isMiniTool()) {
-        if (action === 'motion-cover') { await albumCover(cover); return; }
-        const bridge = mediaBridge();
-        if (!bridge?.postNote) throw Error('当前客户端无法打开发笔记页面，请更新小红书。');
-        const videoPath = await tempFile(video,bridge);
-        const coverPath = await tempFile(cover,bridge);
-        const payload = live
-          ? {pageType:'slides_edit',mediaInfo:{live_photo_resources:[{url:coverPath,video_url:videoPath}]}}
-          : {pageType:'video_publish',mediaInfo:{video_resources:{video_url:videoPath,cover_url:coverPath}}};
-        const result = await bridge.postNote(payload);
-        if (result?.errMsg && !result.errMsg.endsWith(':ok')) throw Error('未完成分享，可重新打开发笔记页面。');
-        message('已返回分享页。');
-        return;
-      }
-      if (action === 'motion-share') {
-        const files = live ? [cover,video] : [video];
-        if (navigator.canShare?.({files}) && typeof navigator.share === 'function') {
-          await navigator.share({files});
-          message('已打开系统分享。');
-        } else {
-          message(live ? '当前浏览器不支持同时分享这两个文件，可分别保存封面和视频。' : '当前浏览器不支持文件分享，可先保存视频。');
-        }
-        return;
-      }
-      saveBrowserFile(action === 'motion-cover' ? cover : video);
-      message('已开始保存，请在下载记录或系统文件中查看。');
-    }
-
-    async function deliver(action) {
-      if (busy) return;
+    async function save() {
+      const options = saveOptions();
+      if (busy || options.issue) return;
       busy = true;
       stopPlayback();
-      if (action === 'dynamic') clearOutput();
-      const buttons = [...dialog.querySelectorAll('button,input')].filter(control => !control.disabled);
-      buttons.forEach(control => { control.disabled = true; });
-      message(action === 'dynamic' ? '正在合成动态，请保持此页面在前台…' : action.startsWith('motion-') ? '正在处理成品…' : '正在生成分享图…');
+      const controls = [...dialog.querySelectorAll('button,input')].filter(control => !control.disabled);
+      controls.forEach(control => { control.disabled = true; });
+      message(options.video ? '正在保存视频，请保持此页面在前台…' : '正在保存图片…');
       try {
-        if (action === 'dynamic') await exportDynamic();
-        else if (action.startsWith('motion-')) await deliverMotion(action);
-        else await exportImage(action);
+        if (options.video) await exportVideo(options.video);
+        else await exportImage(options.image);
       } catch (error) {
-        message(error.name === 'AbortError' ? '已取消分享。' : error.message || '生成失败，请重试。', error.name !== 'AbortError');
+        message(error.name === 'AbortError' ? '已取消保存。' : error.message || '保存失败，请重试。',error.name !== 'AbortError');
       } finally {
-        buttons.forEach(control => { control.disabled = false; });
+        controls.forEach(control => { control.disabled = false; });
         busy = false;
       }
     }
@@ -985,7 +912,6 @@
         displayColor();
         return;
       }
-      clearOutput();
       if (['start','end','cover'].includes(name)) {
         clipInput(name,value);
         return;
@@ -1012,7 +938,6 @@
         media.urls.push(url);
         media.cover = image;
         media.imageFile = file;
-        clearOutput();
         draw();
         message('已换成选中的封面。');
       } catch (error) {
@@ -1061,7 +986,6 @@
       const value = control.dataset.value;
       if (color) {
         if (action === 'cancel-color' || action === 'confirm-color') {
-          clearOutput();
           finishColor(action === 'confirm-color');
         } else if (action === 'cancel-sample') {
           color.picking = false;
@@ -1096,7 +1020,7 @@
         dialog.querySelector(sourcePicker).click();
         return;
       }
-      if (['save','post','dynamic','motion-download','motion-cover','motion-share','motion-post'].includes(action)) { deliver(action); return; }
+      if (action === 'save') { save(); return; }
       if (action === 'zoom-in' || action === 'zoom-out') {
         toolbarZoom(action === 'zoom-in' ? 1.18 : 1/1.18);
         return;
@@ -1110,19 +1034,17 @@
         }
         state.freeSize = [Number(width.value),Number(height.value)];
         state.freeSizeEdited = true;
-        clearOutput();
         draw();
         message('已应用自定义比例。');
         return;
       }
-      if (action === 'play') { play().catch(error => { stopPlayback(); message(error.message,true); control.textContent='播放片段'; }); return; }
+      if (action === 'play') { play().catch(error => { stopPlayback(); message(error.message,true); control.textContent=control.dataset.playLabel; }); return; }
       if (action === 'color') { colorPanel(value,control); return; }
       if (action === 'type' && value === state.type) {
         if (value !== 'solid') dialog.querySelector('[data-share-file]').click();
         return;
       }
       stopPlayback();
-      if (!['tab','layer'].includes(action)) clearOutput();
       if (action === 'type') { resetMedia(value); selectType(value); return; }
       if (action === 'remove') resetMedia(state.kind === 'image' ? 'image' : 'solid');
       if (action === 'kind') {
@@ -1151,7 +1073,6 @@
       ++request;
       ++coverRequest;
       stopPlayback();
-      clearOutput();
       release(state?.media);
       state = null;
       preview = null;
